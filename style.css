@@ -45,7 +45,8 @@ a { color: inherit; text-decoration: none; }
 .mt { margin-top: 28px; }
 .p { font-size: 13px; line-height: 1.55; margin: 8px 0 20px; }
 .small { font-size: 11px; line-height: 1.5; }
-.hint { font-style: italic; margin: -8px 0 18px; }
+.hint { font-style: italic; }
+.hint-tight { margin: -8px 0 18px; }
 .note-i { font-style: italic; font-size: 12px; margin-bottom: 26px; }
 
 /* Cover */
@@ -98,6 +99,10 @@ a { color: inherit; text-decoration: none; }
 .at { flex: 1; min-width: 0; }
 .at b { display: block; font-size: 13px; font-weight: 500; line-height: 1.35; }
 .at span { display: block; font-size: 12px; margin-top: 2px; }
+.arow-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; text-align: left; }
+.adesc { margin: -4px 0 18px 58px; }
+.adesc p { font-size: 12px; line-height: 1.6; margin: 0 0 6px; }
+.adesc a { text-decoration: underline; text-underline-offset: 2px; }
 
 /* Anleitung */
 .help p { font-size: 13px; line-height: 1.6; margin: 0 0 10px; }
@@ -224,6 +229,7 @@ input::placeholder, textarea::placeholder { color: var(--fg); opacity: 1; }
 .btn .ic { width: 16px; height: 16px; }
 .btn input[type=file] { position: absolute; inset: 0; opacity: 0; width: 100%; }
 .del { margin-top: 40px; }
+.editfoot { display: flex; gap: 8px; margin-top: 40px; }
 
 /* Einstellungen */
 .seg { display: flex; border: .5px solid var(--fg); border-radius: 8px; margin-bottom: 26px; overflow: hidden; }

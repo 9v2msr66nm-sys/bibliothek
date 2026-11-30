@@ -41,6 +41,8 @@ const LANG = {
   jpn: 'Japanisch', ja: 'Japanisch', kor: 'Koreanisch', ko: 'Koreanisch', chi: 'Chinesisch', zh: 'Chinesisch',
   ara: 'Arabisch', ar: 'Arabisch', heb: 'Hebräisch', he: 'Hebräisch'
 };
+/** Sprachcode («de», «ger») → «Deutsch»; Unbekanntes bleibt, wie es ist */
+export const langName = c => LANG[String(c || '').toLowerCase()] || String(c || '');
 const flip = n => { const m = /^([^,]+),\s*(.+)$/.exec((n || '').trim()); return m ? `${m[2]} ${m[1]}` : (n || '').trim(); };
 const tidy = s => (s || '').replace(/[\u0098\u009C¬]|<<|>>/g, '').replace(/\s*[/:;,=]\s*$/, '').trim();
 const year = s => ((s || '').match(/\d{4}/) || [''])[0];
@@ -190,6 +192,26 @@ export async function booksByAuthor(name) {
   }
   return [...byKey.values()].map(r => ({ ...r, year: r.firstYear || r.year }))
     .sort((a, b) => (a.year || '9999').localeCompare(b.year || '9999'));
+}
+
+/**
+ * Kurzbeschreibung zu einer ISBN: zuerst Google Books, dann Open Library.
+ * (Der Inhaltstext der DNB wäre die beste Quelle, ihr Server erlaubt Web-Apps den Abruf aber nicht.)
+ * Ergebnis: { text, src, url } oder null.
+ */
+export async function bookDescription(isbn) {
+  const clean = s => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const g = await getJSON(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`);
+  const v = g && g.items && g.items[0] && g.items[0].volumeInfo;
+  if (v && v.description) return { text: clean(v.description), src: 'Google Books', url: v.infoLink || '' };
+  const o = await getJSON(`https://openlibrary.org/isbn/${isbn}.json`);
+  const workKey = o && o.works && o.works[0] && o.works[0].key;
+  if (workKey) {
+    const w = await getJSON(`https://openlibrary.org${workKey}.json`);
+    const d = w && (typeof w.description === 'string' ? w.description : w.description && w.description.value);
+    if (d) return { text: clean(d), src: 'Open Library', url: `https://openlibrary.org${workKey}` };
+  }
+  return null;
 }
 
 /** Cover-Adresse für eine ISBN ohne vorherige Suche (Amazon-Bildadresse) */

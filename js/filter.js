@@ -65,6 +65,30 @@ const KEY = {
 
 /** Sortiert; Bücher ohne Wert (z. B. ohne Lesedatum) kommen immer ans Ende. */
 export function sortBooks(list, sort) {
+  const sorted = sortPlain(list, sort);
+  // Bei Titel und Autor:in stehen die Bände einer Reihe zusammen (an der Stelle des ersten Bandes, nach Band geordnet)
+  return sort.by === 'title' || sort.by === 'author' ? groupSeries(sorted) : sorted;
+}
+
+function groupSeries(list) {
+  const groups = new Map();
+  for (const b of list) if (b.series) {
+    const k = b.series.toLowerCase();
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(b);
+  }
+  const vol = b => parseFloat(String(b.volume).replace(',', '.')) || 9999;
+  const out = [], done = new Set();
+  for (const b of list) {
+    if (done.has(b)) continue;
+    const g = b.series && groups.get(b.series.toLowerCase());
+    const members = g && g.length > 1 ? [...g].sort((x, y) => vol(x) - vol(y) || cmp(x.title, y.title)) : [b];
+    for (const m of members) { out.push(m); done.add(m); }
+  }
+  return out;
+}
+
+function sortPlain(list, sort) {
   const key = KEY[sort.by] || KEY.title, dir = sort.dir === 'desc' ? -1 : 1;
   return [...list].sort((a, b) => {
     const x = key(a), y = key(b);

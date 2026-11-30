@@ -2,10 +2,11 @@ import { db } from './db.js';
 import { icon, stars } from './icons.js';
 import { esc, monthYear, fullDate, dateRange, todayISO, uid, pastel, cmp, emptyBook, normalize, shortDate, parseDateInput } from './util.js';
 import { lookupISBN, findCover, normISBN, validISBN, matchTerms, explainTerms, coverSource, KEYS as LOOKUP_KEYS,
-  booksByAuthor, titleKey, quickCoverUrl } from './lookup.js';
+  booksByAuthor, titleKey, quickCoverUrl, bookDescription, langName } from './lookup.js';
 import { readFileText, parseCSV, FIELDS, autoMap, buildBooks, repeatedDate } from './import.js';
 import { makeBackup, readBackup, restoreBackup } from './backup.js';
 import { createScanner } from './scan.js';
+import { bookPdf, pdfFileName } from './pdf.js';
 import { SORTS, MORE, STATUS_LABELS, emptyFilter, applyFilter, sortBooks, bubbles, matchesSearch } from './filter.js';
 
 /* ================= Grundlagen ================= */
@@ -130,6 +131,10 @@ function parseRoute() {
 
 function render() {
   const r = parseRoute();
+  // Beim Öffnen der Seite «Ergänzen» sind Themen immer zuerst aus
+  if (r.name === 'enrich' && S.route.name !== 'enrich') S.settings.enrich = { ...enrichOpts(), themes: false };
+  // Zurück in der Bibliothek: Suchleiste zu und Suche zurückgesetzt
+  if (r.name === 'lib' && S.route.name !== 'lib') { S.searchOpen = false; S.search = ''; }
   S.route = r;
   const html = VIEWS[r.name](r);
   if (html == null) { location.replace('#/'); return; }
@@ -487,7 +492,8 @@ const FILL_LABELS = {
   title: 'Titel', subtitle: 'Untertitel', author: 'Geschrieben von', translator: 'Übersetzt von',
   editor: 'Herausgegeben von', narrator: 'Gelesen von', publisher: 'Verlag', year: 'Erschienen', pages: 'Seiten',
   language: 'Sprache', originalLanguage: 'Originalsprache', originalTitle: 'Originaltitel', series: 'Reihe',
-  volume: 'Band', edition: 'Ausgabe', genre: 'Genre', themes: 'Themen', tags: 'Tags', cover: 'Cover'
+  volume: 'Band', edition: 'Ausgabe', genre: 'Genre', themes: 'Themen', tags: 'Tags', cover: 'Cover',
+  isbn: 'ISBN', duration: 'Dauer'
 };
 /** Quelle als Link, der im Webbrowser öffnet */
 const srcLink = f => (/^https:\/\//.test(f.url || '')
@@ -608,13 +614,13 @@ VIEWS.edit = r => {
     ${fbox('themes', `<div class="k">Themen${fillTag('themes')}</div>${chips('themes', themes.map(t => [t, t]), { multi: true, add: '<button class="ch add" data-act="newTheme">+ Neues Thema</button>' })}`)}
     ${(S.themeSugg || []).length ? `<div class="k">Vorschläge für neue Themen</div>
       <div class="chips">${S.themeSugg.map(s => `<button class="ch add" data-act="addSugg" data-v="${esc(s.t)}" title="${esc(s.src)}">+ ${esc(s.t)}</button>`).join('')}</div>
-      <p class="small hint">Aus den Stichwörtern der Bibliotheken und Verlage. Ein Tipp legt das Thema an und fügt es diesem Buch hinzu.</p>` : ''}
+      <p class="small hint hint-tight">Aus den Stichwörtern der Bibliotheken und Verlage. Ein Tipp legt das Thema an und fügt es diesem Buch hinzu.</p>` : ''}
     ${fbox('tags', `<div class="k">Tags${fillTag('tags')}</div>${chips('tags', tags.map(t => [t, t]), { multi: true, add: '<button class="ch add" data-act="newTag">+ Neuer Tag</button>' })}`)}
 
     <div class="sec">Zitate und Gedanken</div>
     ${notesHTML(d)}
     <div class="addn"><button class="ch add" data-act="newNote" data-type="zitat">+ Zitat</button><button class="ch add" data-act="newNote" data-type="gedanke">+ Gedanke</button></div>
-    ${S.draftNew ? '' : '<button class="btn del" data-act="deleteBook">Buch löschen</button>'}`;
+    ${S.draftNew ? '' : '<div class="editfoot"><button class="btn" data-act="exportPdf">Exportieren</button><button class="btn" data-act="deleteBook">Buch löschen</button></div>'}`;
   return h;
 };
 AFTER.edit = () => {
@@ -670,10 +676,10 @@ VIEWS.fields = () => {
       <button class="ib" data-act="back" data-to="einstellungen" aria-label="Zurück">${icon('chevL')}</button>
       <span class="ttl">Kurzansicht</span><span class="ib"></span>
     </header>
-    <p class="p">Welche Angaben unter Titel und Name stehen. Pro Buch lässt sich das mit dem Auge in der Kurzansicht übersteuern.</p>
+    <p class="p hint">Welche Angaben unter Titel und Name stehen. Pro Buch lässt sich das mit dem Auge in der Kurzansicht übersteuern.</p>
     ${grp('Gelesen', 'gelesen')}${grp('Am Lesen', 'lesen')}${grp('Wunschliste', 'wunsch')}
     ${free.length ? `<div class="k mt">Weitere Angaben</div>
-    <p class="small">Tippe auf eine Angabe und wähle, bei welchen Büchern sie erscheint.</p>
+    <p class="small hint">Tippe auf eine Angabe und wähle, bei welchen Büchern sie erscheint.</p>
     ${free.map(([k, l]) => `<button class="row" data-act="extraPick" data-k="${k}"><span>${l}</span>${icon('plus', 'sm')}</button>`).join('')}` : ''}`;
 };
 
@@ -683,7 +689,7 @@ VIEWS.themes = () => {
       <button class="ib" data-act="back" data-to="einstellungen" aria-label="Zurück">${icon('chevL')}</button>
       <span class="ttl">Themen</span><span class="ib"></span>
     </header>
-    <p class="p">Mit dem Stift benennst du ein Thema um. Es ändert sich dann bei allen Büchern, die es haben.</p>
+    <p class="p hint">Mit dem Stift benennst du ein Thema um. Es ändert sich dann bei allen Büchern, die es haben.</p>
     ${S.settings.themes.map(t => `<div class="row"><button class="lnk" data-act="renameTheme" data-v="${esc(t)}" aria-label="${esc(t)} umbenennen">${esc(t)}${count(t) ? ` · ${count(t)}` : ''} ${icon('pencil', 'xs')}</button><button class="ib" data-act="delTheme" data-v="${esc(t)}" aria-label="${esc(t)} entfernen">${icon('x', 'sm')}</button></div>`).join('')}
     <div class="chips mt"><button class="ch add" data-act="newTheme">+ Neues Thema</button></div>`;
 };
@@ -712,12 +718,16 @@ VIEWS.help = () => {
       <p>Die Suche findet Titel, Namen, Verlag, Genre, Themen und Tags. Aktive Filter erscheinen als Blasen, mit × entfernst du sie wieder. Die Zahl am Filter-Symbol zeigt, wie viele aktiv sind.</p>`)}
     ${sec('Ein Buch hinzufügen', `<p>Tippe auf ${icon('plus', 'xs')}. Die Kamera öffnet sich. Halte den Barcode auf der Rückseite in den Rahmen, oder tippe die ISBN ein.</p>
       <p>Die App sucht Angaben und Cover bei Bibliotheken und Buchdiensten (DNB, swisscovery, Wikidata, Google Books, Open Library). Was sie gefunden hat, ist salbeigrün markiert, mit der Quelle daneben. Ein Tipp auf die Quelle öffnet sie im Browser, mit × verwirfst du eine Angabe.</p>
+      <p>Hast du auf einer Webseite (z. B. einer Buchhandlung oder eines Verlags) einen Text mit ISBN kopiert, tippe im Scanner auf «Aus der Zwischenablage einfügen». Die App findet die ISBN darin.</p>
       <p>Keine ISBN, z. B. bei selbst verlegten Büchern? Tippe im Scanner unten auf «Ohne ISBN von Hand erfassen» und fülle die Felder selbst aus.</p>
       <p>Kein Cover gefunden? Tippe auf das Kamera-Symbol auf dem Cover. Du kannst es fotografieren oder ein Bild aus Fotos oder Dateien wählen, z. B. ein Cover, das du im Internet gefunden und gespeichert hast. Die App sieht dabei nur das eine Bild, das du auswählst.</p>`)}
     ${sec('Ein Buch ansehen', `<p>Ein Tipp auf ein Buch öffnet die Kurzansicht. Scrollst du dort nach unten, kommst du zu den Zitaten und Gedanken.</p>
       <p>Aufs Cover tippen oder nach links wischen öffnet die Details. Nach rechts wischen führt zurück.</p>
       <p>${icon('eye', 'xs')} in der Kurzansicht: wählen, welche Angaben dort stehen (nur für dieses Buch). ${icon('pencil', 'xs')} in den Details: bearbeiten.</p>
-      <p>Tippst du auf den Namen der Autorin oder des Autors, siehst du alle ihre Bücher: oben die aus deiner Bibliothek, darunter weitere deutschsprachige Bücher von der Deutschen Nationalbibliothek. Mit + legst du eines auf die Wunschliste.</p>`)}
+      <p>Tippst du auf den Namen der Autorin oder des Autors, öffnet sich ihre Seite (siehe unten).</p>`)}
+    ${sec('Seite einer Autorin oder eines Autors', `<p>Du kommst hin, indem du in der Kurzansicht oder in den Details auf den Namen tippst.</p>
+      <p>Oben stehen die Bücher aus deiner Bibliothek, darunter weitere Bücher. Diese kommen von der Deutschen Nationalbibliothek: nur deutschsprachige gedruckte Ausgaben, bei denen die Person selbst Autor:in ist, jeder Titel einmal, mit dem Jahr der ersten deutschen Ausgabe.</p>
+      <p>Ein Tipp auf einen Titel klappt eine Kurzbeschreibung auf, wenn es eine gibt. Mit + legst du das Buch auf deine Wunschliste, es steht dann oben bei deinen Büchern. Mit Zurück kommst du wieder zum Buch, von dem du gekommen bist.</p>`)}
     ${sec('Zitate und Gedanken', `<p>Unter der Kurzansicht fügst du mit «+ Zitat» oder «+ Gedanke» etwas hinzu. Zitate stehen halbfett in «», Gedanken kursiv. Ein Gedanke kann auf ein Zitat antworten: Er steht dann eingerückt mit einem feinen Strich darunter. Sortiert wird nach Seitenzahl, Einträge ohne Seite kommen am Schluss.</p>
       <p>Tipp: Tippe ins Textfeld, dann auf «Automatisch ausfüllen» → «Text scannen» (bei älteren iOS-Versionen direkt «Text scannen»). Das iPhone öffnet die Kamera (eine Funktion von iOS, nicht der App) und übernimmt die Stelle direkt aus dem Buch.</p>
       <p>Ein Zitat oder einen Gedanken kannst du in der Kurzansicht zeigen: beim Bearbeiten «In der Kurzansicht zeigen» einschalten, oder in der Kurzansicht mit ${icon('eye', 'xs')} → «Zitat oder Gedanke» auswählen.</p>
@@ -769,9 +779,13 @@ VIEWS.author = r => {
     if (x.added) return '';   // steht jetzt oben unter «In deiner Bibliothek»
     const pseudo = { id: x.isbn || x.title, title: x.title, author: who };
     const added = x.added && book(x.added);
-    return `<div class="arow">${row(coverHTML(pseudo, added ? coverSrc(added) : quickCoverUrl(x.isbn)), x.title, x.year,
-      added ? `<button class="ib" data-act="go" data-to="buch/${added.id}" aria-label="Auf der Wunschliste">${icon('check', 'sm')}</button>`
-        : `<button class="ib" data-act="addWish" data-i="${i}" aria-label="${esc(x.title)} auf die Wunschliste">${icon('plus', 'sm')}</button>`)}</div>`;
+    // Ein Tipp auf Cover oder Titel klappt die Kurzbeschreibung auf
+    const d = x.desc;
+    const desc = !x.open ? '' : `<div class="adesc">${!d || d.loading ? '<p class="small">Suche Kurzbeschreibung …</p>'
+      : d.text ? `<p>${esc(d.text)}</p><p class="small hint">Quelle: ${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${esc(d.src)}</a>` : esc(d.src)}</p>`
+      : '<p class="small">Keine Kurzbeschreibung gefunden.</p>'}</div>`;
+    return `<div class="arow"><button class="arow-main" data-act="authDesc" data-i="${i}" aria-expanded="${!!x.open}">${row(coverHTML(pseudo, added ? coverSrc(added) : quickCoverUrl(x.isbn)), x.title, x.year)}</button>
+      <button class="ib" data-act="addWish" data-i="${i}" aria-label="${esc(x.title)} auf die Wunschliste">${icon('plus', 'sm')}</button></div>${desc}`;
   }).join('');
   return `<header class="top">
       <button class="ib" data-act="backPrev" aria-label="Zurück">${icon('chevL')}</button>
@@ -781,7 +795,7 @@ VIEWS.author = r => {
     ${mine.map(b => `<a class="arow" href="#/buch/${b.id}" data-nav>${row(coverHTML(b), b.title, b.year)}</a>`).join('') || '<p class="p">–</p>'}
     <div class="k mt">Weitere Bücher</div>
     ${more}
-    ${A.more && A.more.length ? '<p class="small mt">Quelle: Deutsche Nationalbibliothek, nur deutschsprachige Ausgaben. Mit + legst du ein Buch auf die Wunschliste.</p>' : ''}`;
+    ${A.more && A.more.length ? '<p class="small mt hint">Quelle: Deutsche Nationalbibliothek, nur deutschsprachige Ausgaben. Ein Tipp auf einen Titel zeigt die Kurzbeschreibung, mit + legst du ein Buch auf die Wunschliste.</p>' : ''}`;
 };
 
 VIEWS.tags = () => {
@@ -791,7 +805,7 @@ VIEWS.tags = () => {
       <button class="ib" data-act="back" data-to="einstellungen" aria-label="Zurück">${icon('chevL')}</button>
       <span class="ttl">Tags</span><span class="ib"></span>
     </header>
-    <p class="p">Tags sind für Persönliches, z. B. Buchclub oder Ferien. Mit dem Stift benennst du einen Tag um, er ändert sich dann bei allen Büchern.</p>
+    <p class="p hint">Tags sind für Persönliches, z. B. Buchclub oder Ferien. Mit dem Stift benennst du einen Tag um, er ändert sich dann bei allen Büchern.</p>
     ${tags.map(t => `<div class="row"><button class="lnk" data-act="renameTag" data-v="${esc(t)}" aria-label="${esc(t)} umbenennen">${esc(t)}${count(t) ? ` · ${count(t)}` : ''} ${icon('pencil', 'xs')}</button><button class="ib" data-act="delTag" data-v="${esc(t)}" aria-label="${esc(t)} entfernen">${icon('x', 'sm')}</button></div>`).join('') || '<p class="p">Noch keine Tags.</p>'}
     <div class="chips mt"><button class="ch add" data-act="newTag">+ Neuer Tag</button></div>`;
 };
@@ -883,7 +897,7 @@ VIEWS.import = () => {
       <span class="ttl">Importieren</span><span class="ib"></span>
     </header>`;
   if (!I) {
-    return h + `<p class="p">CSV-Datei aus Bookstats, Goodreads, StoryGraph oder Excel. Du siehst die Zuordnung der Spalten und eine Vorschau, bevor etwas importiert wird. Bücher, die schon da sind, werden übersprungen.</p>
+    return h + `<p class="p hint">CSV-Datei aus Bookstats, Goodreads, StoryGraph oder Excel. Du siehst die Zuordnung der Spalten und eine Vorschau, bevor etwas importiert wird. Bücher, die schon da sind, werden übersprungen.</p>
       <label class="btn pri">Datei wählen<input type="file" accept=".csv,text/csv,text/plain,text/comma-separated-values" data-change="csvFile"></label>`;
   }
   if (I.done) {
@@ -892,7 +906,7 @@ VIEWS.import = () => {
       ? `<p class="p">${I.done.count} ${I.done.count === 1 ? 'Buch' : 'Bücher'} importiert${I.done.skipped ? `, ${I.done.skipped} übersprungen (schon vorhanden)` : ''}.</p>`
       : '';
     if (e) s += `<p class="p" id="prog">${enrichText()}</p>`;
-    else if (I.done.count) s += `<p class="p">Jetzt Cover und fehlende Angaben (Untertitel, Übersetzung, Verlag, Originalsprache, Genre, Themen …) über die ISBN suchen? Das braucht Internet und dauert etwa zwei Minuten.</p><button class="btn pri" data-act="go" data-to="einstellungen/ergaenzen">Angaben und Cover ergänzen</button> `;
+    else if (I.done.count) s += `<p class="p hint">Jetzt Cover und fehlende Angaben (Untertitel, Übersetzung, Verlag, Originalsprache, Genre, Themen …) über die ISBN suchen? Das braucht Internet und dauert etwa zwei Minuten.</p><button class="btn pri" data-act="go" data-to="einstellungen/ergaenzen">Angaben und Cover ergänzen</button> `;
     return h + s + ` <button class="btn" data-act="go" data-to="">Zur Bibliothek</button>`;
   }
   const opts = I.opts;
@@ -906,8 +920,8 @@ VIEWS.import = () => {
     ${FIELDS.map(f => `<label class="maprow"><span>${f.label}</span><span class="sel"><select data-map="${f.key}"><option value="-1">–</option>${I.headers.map((x, i) => `<option value="${i}"${I.map[f.key] === i ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>${icon('chevD')}</span></label>`).join('')}
     <div class="k mt">Bereinigen</div>
     ${toggleRow('Titel bereinigen', 'cleanTitles', opts.cleanTitles, 'impOpt')}
-    <p class="small">Entfernt Werbezusätze und «: Roman», erkennt Untertitel und Reihen.</p>
-    ${I.repeated ? toggleRow(`Datum ${esc(I.repeated.value)} weglassen (${I.repeated.count} Bücher)`, 'dropDate', !!opts.dropDate, 'impOpt') + '<p class="small">Dieses Datum kommt auffällig oft vor und ist vermutlich der Tag, an dem du die Bücher erfasst hast.</p>' : ''}
+    <p class="small hint">Entfernt Werbezusätze und «: Roman», erkennt Untertitel und Reihen.</p>
+    ${I.repeated ? toggleRow(`Datum ${esc(I.repeated.value)} weglassen (${I.repeated.count} Bücher)`, 'dropDate', !!opts.dropDate, 'impOpt') + '<p class="small hint">Dieses Datum kommt auffällig oft vor und ist vermutlich der Tag, an dem du die Bücher erfasst hast.</p>' : ''}
     <div class="k mt">Vorschau</div>
     ${fresh.slice(0, 6).map(b => `<div class="it"><b>${esc(b.title)}</b><span>${esc([b.author, b.genre, b.year].filter(Boolean).join(' · '))}</span></div>`).join('') || '<p class="p">Keine neuen Bücher gefunden.</p>'}
     ${fresh.length > 6 ? `<p class="small">… und ${fresh.length - 6} weitere</p>` : ''}
@@ -1011,13 +1025,13 @@ async function offerTheme(t, field = 'themes') {
 function enrichText() {
   const e = S.enrich;
   if (!e) return '';
-  if (e.running) return `Ergänze … ${e.n} von ${e.total}`;
-  return `Fertig: ${e.filled} ${e.filled === 1 ? 'Buch' : 'Bücher'} mit neuen Angaben`
+  if (e.running) return e.cancel ? 'Wird abgebrochen …' : `Ergänze … ${e.n} von ${e.total}`;
+  return `${e.cancel ? `Abgebrochen nach ${e.n} von ${e.total} Büchern` : 'Fertig'}: ${e.filled} ${e.filled === 1 ? 'Buch' : 'Bücher'} mit neuen Angaben`
     + (e.covers ? `, ${e.found} neue Cover.` : '.')
     + (e.covers && e.noCover ? ` ${e.noCover} ${e.noCover === 1 ? 'Buch hat' : 'Bücher haben'} weiterhin kein Cover; dafür kannst du beim Bearbeiten ein Foto machen.` : '');
 }
 
-// Was «Ergänzen» füllen darf (Einstellungen → Ergänzen). Themen und Tags sind zu Beginn aus.
+// Was «Ergänzen» füllen darf (Einstellungen → Ergänzen). Themen sind bei jedem Öffnen zuerst aus.
 const ENRICH_FIELDS = [
   ['author', 'Geschrieben von'], ['subtitle', 'Untertitel'], ['translator', 'Übersetzt von'],
   ['editor', 'Herausgegeben von'], ['publisher', 'Verlag'], ['year', 'Erschienen'], ['pages', 'Seiten'],
@@ -1036,6 +1050,7 @@ async function enrich(ids) {
   S.enrich = { n: 0, total: todo.length, found: 0, filled: 0, noCover: 0, covers: o.cover, running: true };
   rerender();
   for (const b of todo) {
+    if (S.enrich.cancel) break;   // «Abbrechen»: bisher Ergänztes bleibt gespeichert
     try {
       const res = anyField ? await lookupISBN(b.isbn) : null;
       if (res && fillFromLookup(b, res, false, o).length) S.enrich.filled++;
@@ -1064,15 +1079,15 @@ VIEWS.enrich = () => {
       <button class="ib" data-act="back" data-to="einstellungen" aria-label="Zurück">${icon('chevL')}</button>
       <span class="ttl">Ergänzen</span><span class="ib"></span>
     </header>
-    <p class="p">Die App sucht für alle ${withIsbn} Bücher mit ISBN bei DNB, swisscovery, Wikidata, Google Books und Open Library. Sie füllt nur <b>leere</b> Felder, was schon ausgefüllt ist, bleibt unverändert.</p>
+    <p class="p hint">Die App sucht für alle ${withIsbn} Bücher mit ISBN bei DNB, swisscovery, Wikidata, Google Books und Open Library. Sie füllt nur <b>leere</b> Felder, was schon ausgefüllt ist, bleibt unverändert.</p>
     <div class="k mt">Cover</div>
     ${row('cover', `Fehlende Cover suchen (${noCover} ohne Cover)`)}
     <div class="k mt">Angaben</div>
     <div class="chips"><button class="ch" data-act="enrAll" data-v="1">Alle</button><button class="ch" data-act="enrAll" data-v="0">Keine</button></div>
     ${ENRICH_FIELDS.map(([k, l]) => row(k, l)).join('')}
-    <p class="small">Themen werden nur bei Büchern ergänzt, die noch keine haben. Tags vergibst nur du.</p>
+    <p class="small hint">Themen werden nur bei Büchern ergänzt, die noch keine haben. Tags vergibst nur du.</p>
     <div class="mt">${e && e.running
-      ? `<p class="p" id="prog">${enrichText()}</p>`
+      ? `<p class="p" id="prog">${enrichText()}</p><button class="btn" data-act="enrCancel">Abbrechen</button>`
       : `${e ? `<p class="p" id="prog">${enrichText()}</p>` : ''}<button class="btn pri" data-act="enrStart">Ergänzen starten</button>`}</div>`;
 };
 
@@ -1104,7 +1119,7 @@ SHEETS.note = () => {
       <button class="txtbtn b" data-act="noteSave">Sichern</button>
     </div>
     <label class="fld"><span class="k">${isQ ? 'Zitat' : 'Gedanke'}</span><textarea data-sf="text" rows="5" placeholder="–">${esc(n.text)}</textarea></label>
-    ${isQ ? '<p class="small">Tipp: Ins Textfeld tippen, dann «Automatisch ausfüllen» → «Text scannen». Das iPhone öffnet die Kamera (eine Funktion von iOS) und übernimmt den Text direkt aus dem Buch.</p>' : ''}
+    ${isQ ? '<p class="small hint">Tipp: Ins Textfeld tippen, dann «Automatisch ausfüllen» → «Text scannen». Das iPhone öffnet die Kamera (eine Funktion von iOS) und übernimmt den Text direkt aus dem Buch.</p>' : ''}
     ${toggleRow('In der Kurzansicht zeigen', 'feat', !!S.sheet.feat, 'noteFeat')}
     <div class="pair mt">
       <label class="fld"><span class="k">Seite</span><input data-sf="page" value="${esc(n.page)}" placeholder="–" inputmode="numeric"></label>
@@ -1128,7 +1143,7 @@ SHEETS.feat = () => {
     <p class="p note-i">Erscheint in der Kurzansicht dieses Buches.</p>
     ${ns.length ? `<button class="row left" data-act="featSet" data-id=""><span class="rowl">Keines</span>${!b.featured ? icon('check', 'sm') : ''}</button>
     ${ns.map(n => `<button class="row left" data-act="featSet" data-id="${n.id}"><span class="rowl ${n.type === 'zitat' ? 'q' : 't'}">${n.type === 'zitat' ? `«${esc(short40(n.text))}»` : esc(short40(n.text))}${n.page ? ` <span class="small">S. ${esc(n.page)}</span>` : ''}</span>${b.featured === n.id ? icon('check', 'sm') : ''}</button>`).join('')}`
-    : '<p class="p">Noch keine Zitate oder Gedanken. Du fügst sie unter der Kurzansicht hinzu.</p>'}`;
+    : '<p class="p hint">Noch keine Zitate oder Gedanken. Du fügst sie unter der Kurzansicht hinzu.</p>'}`;
 };
 
 // Cover: fotografieren oder ein Bild wählen. iOS gibt der App nur das gewählte Bild, nie die ganze Mediathek.
@@ -1139,7 +1154,7 @@ SHEETS.cover = () => `<div class="top">
     <label class="row">${icon('camera', 'sm')}<span class="rowl">Foto aufnehmen</span><input type="file" accept="image/*" capture="environment" data-change="coverFile"></label>
     <label class="row">${icon('photo', 'sm')}<span class="rowl">Bild auswählen (Fotos oder Dateien)</span><input type="file" accept="image/*" data-change="coverFile"></label>
     ${draftCoverSrc() ? `<button class="row left" data-act="removeCover">${icon('x', 'sm')}<span class="rowl">Cover entfernen</span></button>` : ''}
-    <p class="small mt">Die App sieht nur das Bild, das du auswählst, nicht deine Fotomediathek. Ein Cover aus dem Internet speicherst du zuerst in Fotos oder Dateien.</p>`;
+    <p class="small mt hint">Die App sieht nur das Bild, das du auswählst, nicht deine Fotomediathek. Ein Cover aus dem Internet speicherst du zuerst in Fotos oder Dateien.</p>`;
 
 SHEETS.eye = () => {
   const b = book(S.sheet.id);
@@ -1169,6 +1184,17 @@ SHEETS.extra = () => {
       <button class="ch${all ? ' on' : ''}" data-act="extraSet" data-st="alle">Alle</button></div>`;
 };
 
+// PDF eines Buches: ansehen, in Dateien sichern oder versenden
+SHEETS.pdf = () => {
+  const s = S.sheet;
+  const top = `<div class="top"><span class="ib"></span><span class="ttl">PDF</span><button class="txtbtn b" data-act="closeSheet">Fertig</button></div>`;
+  if (s.state === 'prep') return top + '<p class="p">PDF wird erstellt …</p>';
+  if (s.state === 'error') return top + `<p class="p">Das hat nicht geklappt: ${esc(s.error)}</p>`;
+  return top + `<p class="p">${esc(s.file.name)}</p>
+    <div class="chips"><a class="btn" href="${esc(s.url)}" target="_blank" rel="noopener">Ansehen</a><button class="btn pri" data-act="pdfShare">Sichern oder senden</button></div>
+    <p class="small hint">«Sichern oder senden» öffnet das Teilen-Menü: «In Dateien sichern», Mail, Nachrichten oder eine andere App.</p>`;
+};
+
 SHEETS.backup = () => {
   const s = S.sheet;
   const top = `<div class="top"><span class="ib"></span><span class="ttl">Backup</span><button class="txtbtn b" data-act="closeSheet">Fertig</button></div>`;
@@ -1176,7 +1202,7 @@ SHEETS.backup = () => {
   if (s.state === 'error') return top + `<p class="p">Das hat nicht geklappt: ${esc(s.error)}</p>`;
   const kb = Math.max(1, Math.round(s.file.size / 1024));
   return top + `<p class="p">${S.books.length} Bücher mit Covern, Zitaten und Einstellungen (${kb > 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB'}).</p>
-    <p class="p">Tippe auf «Sichern» und wähle «In Dateien sichern» → «Auf meinem iPhone». Damit das Backup auch hilft, wenn das iPhone verloren geht, schick es ab und zu per AirDrop an deinen Mac.</p>
+    <p class="p hint">Tippe auf «Sichern» und wähle «In Dateien sichern» → «Auf meinem iPhone». Damit das Backup auch hilft, wenn das iPhone verloren geht, schick es ab und zu per AirDrop an deinen Mac.</p>
     <button class="btn pri" data-act="backupShare">Sichern</button>`;
 };
 
@@ -1191,6 +1217,7 @@ function openScanner() {
   ov.innerHTML = `<div class="top"><button class="txtbtn" data-act="scanClose">Abbrechen</button><span class="ttl">ISBN scannen</span><span class="ib"></span></div>
     <div class="vid"><video playsinline muted autoplay></video><div class="frame"></div><div class="msg" id="scanMsg">Barcode auf der Rückseite in den Rahmen halten</div></div>
     <form id="isbnForm"><input id="isbnIn" inputmode="numeric" placeholder="oder ISBN eingeben" autocomplete="off" enterkeyhint="search"><button class="btn" type="submit">Suchen</button></form>
+    <button class="scan-manual" data-act="scanPaste">Aus der Zwischenablage einfügen</button>
     ${S.draftNew ? '<button class="scan-manual" data-act="scanClose">Ohne ISBN von Hand erfassen</button>' : ''}`;
   document.body.appendChild(ov);
   ov.querySelector('form').addEventListener('submit', e => {
@@ -1207,8 +1234,13 @@ function closeScanner() {
 }
 
 async function handleISBN(raw) {
+  if (/^\s*\{/.test(raw || '')) return handlePaste(raw);   // Ergebnis des Kurzbefehls
   const isbn = normISBN(raw);
-  if (!validISBN(isbn)) { scanMsg('Das ist keine gültige ISBN. Bitte prüfen.'); return; }
+  if (!validISBN(isbn)) {
+    if (/[^\d\s\-xX]/.test(raw || '')) return handlePaste(raw);   // Text, Link oder Kurzbefehl-Ergebnis
+    scanMsg('Das ist keine gültige ISBN. Bitte prüfen.');
+    return;
+  }
   if (S.scanner) { S.scanner.stop(); S.scanner = null; }
   const d = S.draft;
   if (!d) return closeScanner();
@@ -1238,6 +1270,69 @@ async function handleISBN(raw) {
   }
   closeScanner();
   rerender();
+}
+
+/**
+ * Eingefügter Text: Ergebnis des Kurzbefehls «Zur Bibliothek» (JSON, z. B. von Storytel),
+ * sonst eine ISBN irgendwo im Text (z. B. von einer Buchhandlungs- oder Verlagsseite).
+ */
+const PASTE_KEYS = {
+  titel: 'title', title: 'title', untertitel: 'subtitle', subtitle: 'subtitle',
+  autor: 'author', autorin: 'author', autoren: 'author', author: 'author', authors: 'author',
+  sprecher: 'narrator', sprecherin: 'narrator', narrator: 'narrator', narrators: 'narrator',
+  übersetzung: 'translator', translator: 'translator', isbn: 'isbn',
+  reihe: 'series', series: 'series', band: 'volume', volume: 'volume',
+  verlag: 'publisher', publisher: 'publisher', jahr: 'year', year: 'year',
+  seiten: 'pages', pages: 'pages', dauer: 'duration', duration: 'duration', sprache: 'language', language: 'language'
+};
+async function handlePaste(text) {
+  text = (text || '').trim();
+  if (!text) { scanMsg('Die Zwischenablage ist leer.'); return; }
+  let obj = null;
+  try { const j = JSON.parse(text); if (j && typeof j === 'object' && !Array.isArray(j)) obj = j; } catch {}
+  const d = S.draft;
+  if (obj && d) {
+    const src = String(obj.quelle || obj.source || 'Kurzbefehl');
+    const ch = [];
+    for (const [key, raw] of Object.entries(obj)) {
+      const f = PASTE_KEYS[key.toLowerCase()];
+      if (!f || raw == null || raw === '') continue;
+      let v = Array.isArray(raw) ? raw.join(', ') : String(raw).trim();
+      if (f === 'year') v = (v.match(/\d{4}/) || [''])[0];
+      if (f === 'language') v = langName(v);
+      if (f === 'isbn') v = normISBN(v);
+      if (v && (S.draftNew || !d[f]) && d[f] !== v) { ch.push({ k: f, old: d[f], src }); d[f] = v; }
+    }
+    if (/hör|audio|abook/i.test(String(obj.format || '')) || obj.sprecher || obj.narrator) { d.format = 'Hörbuch'; d.edition = ''; }
+    markFilled(ch);
+    if (validISBN(d.isbn)) {
+      scanMsg('Suche weitere Angaben …');
+      const res = await lookupISBN(d.isbn);
+      if (res) { markFilled(fillFromLookup(d, res, false)); S.themeSugg = themeSuggestions(res, d); }
+      if (!draftCoverSrc()) { const c = await findCover(d.isbn, res && res.covers); if (c) markCover(c); }
+    }
+    closeScanner();
+    rerender();
+    return;
+  }
+  const m = text.replace(/[\u2010-\u2014]/g, '-').match(/97[89][\d\- ]{10,17}/);
+  if (m) { const i = normISBN(m[0]); if (validISBN(i)) return handleISBN(i); }
+  if (/storytel\./i.test(text)) { scanMsg('Storytel-Links lassen sich noch nicht direkt übernehmen. Tippe die ISBN ein oder erfasse das Buch von Hand.'); return; }
+  scanMsg('Im eingefügten Text ist keine ISBN zu finden.');
+}
+
+/** Datei teilen (Teilen-Menü von iOS), sonst herunterladen */
+async function shareFile(f) {
+  if (navigator.canShare && navigator.canShare({ files: [f] })) {
+    try { await navigator.share({ files: [f] }); } catch {}
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(f);
+  a.download = f.name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
 /* ================= Aktionen ================= */
@@ -1303,6 +1398,17 @@ const ACT = {
   go: el => go(el.dataset.to),
   back: el => back(el.dataset.to || ''),
   backPrev: () => backPrev(),
+  authDesc: async el => {
+    const x = S.author && S.author.more && S.author.more[+el.dataset.i];
+    if (!x) return;
+    x.open = !x.open;
+    rerender();
+    if (!x.open || x.desc) return;
+    x.desc = { loading: true };
+    const d = validISBN(x.isbn) ? await bookDescription(x.isbn).catch(() => null) : null;
+    x.desc = d || { text: '' };
+    if (S.route.name === 'author') rerender();
+  },
   addWish: async el => {
     const A = S.author, r = A && A.more && A.more[+el.dataset.i];
     if (!r || r.added) return;
@@ -1426,6 +1532,12 @@ const ACT = {
   unfill: el => { unfill(el.dataset.k); rerender(); },
   unfillAll: () => { for (const k of Object.keys(S.filled)) unfill(k); rerender(); },
   scanClose: () => closeScanner(),
+  scanPaste: async () => {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); }
+    catch { scanMsg('Kein Zugriff auf die Zwischenablage. Füge den Text unten ins Feld ein.'); return; }
+    handlePaste(text);
+  },
   coverPick: () => { S.sheet = { kind: 'cover' }; drawSheet(); },
   addSugg: async el => {
     const t = el.dataset.v;   // kommt erst beim Sichern in die Themenliste
@@ -1575,6 +1687,7 @@ const ACT = {
     await saveSettings();
     rerender();
   },
+  enrCancel: () => { if (S.enrich && S.enrich.running) { S.enrich.cancel = true; rerender(); } },
   enrStart: () => {
     const o = enrichOpts();
     if (!o.cover && !ENRICH_FIELDS.some(([k]) => o[k])) { alert('Bitte wähle zuerst, was ergänzt werden soll.'); return; }
@@ -1610,6 +1723,22 @@ const ACT = {
     } catch (e) { S.sheet.state = 'error'; S.sheet.error = e.message; }
     drawSheet();
   },
+  exportPdf: async () => {
+    const d = S.draft;
+    S.sheet = { kind: 'pdf', state: 'prep' };
+    drawSheet();
+    try {
+      // Cover: neu gewähltes Bild, sonst das gespeicherte, sonst (wenn erlaubt) das Bild aus dem Internet
+      let cover = S.draftCover && S.draftCover.remove ? null : (S.draftCover && S.draftCover.blob) || await db.getCover(d.id);
+      if (!cover && d.coverUrl) { try { const r = await fetch(d.coverUrl, { mode: 'cors' }); if (r.ok) cover = await r.blob(); } catch {} }
+      const blob = await bookPdf(d, cover, formatLabel);
+      S.sheet.file = new File([blob], pdfFileName(d), { type: 'application/pdf' });
+      S.sheet.url = URL.createObjectURL(blob);
+      S.sheet.state = 'ready';
+    } catch (e) { S.sheet.state = 'error'; S.sheet.error = e.message; }
+    if (S.sheet && S.sheet.kind === 'pdf') drawSheet();
+  },
+  pdfShare: () => shareFile(S.sheet.file),
   backupShare: async () => {
     const f = S.sheet.file;
     if (navigator.canShare && navigator.canShare({ files: [f] })) {
