@@ -3,7 +3,7 @@ import { icon, stars } from './icons.js';
 import { esc, monthYear, fullDate, dateRange, todayISO, uid, pastel, cmp, emptyBook, normalize, shortDate, parseDateInput } from './util.js';
 import { lookupISBN, findCover, normISBN, validISBN, matchTerms, explainTerms, coverSource, KEYS as LOOKUP_KEYS,
   booksByAuthor, titleKey, quickCoverUrl } from './lookup.js';
-import { readFileText, parseCSV, FIELDS, autoMap, buildBooks, repeatedDate, dupKey } from './import.js';
+import { readFileText, parseCSV, FIELDS, autoMap, buildBooks, repeatedDate } from './import.js';
 import { makeBackup, readBackup, restoreBackup } from './backup.js';
 import { createScanner } from './scan.js';
 import { SORTS, MORE, STATUS_LABELS, emptyFilter, applyFilter, sortBooks, bubbles, matchesSearch } from './filter.js';
@@ -897,9 +897,9 @@ VIEWS.import = () => {
   }
   const opts = I.opts;
   const books = buildBooks(I.rows, I.map, opts);
-  const known = new Set(S.books.map(dupKey));
+  const known = dupIndex(S.books);
   const fresh = [];
-  for (const b of books) { const k = dupKey(b); if (!known.has(k)) { known.add(k); fresh.push(b); } }
+  for (const b of books) { if (!known.has(b)) { known.add(b); fresh.push(b); } }
   I.preview = fresh;
   h += `<div class="k">Datei</div><div class="v">${esc(I.name)} · ${I.rows.length} Zeilen</div>
     <div class="k mt">Spalten</div>
@@ -915,6 +915,22 @@ VIEWS.import = () => {
     <div class="mt">${fresh.length ? `<button class="btn pri" data-act="doImport">${fresh.length} ${fresh.length === 1 ? 'Buch' : 'Bücher'} importieren</button> ` : ''}<button class="btn" data-act="resetImport">Andere Datei</button></div>`;
   return h;
 };
+
+/**
+ * Doppelungen beim Import: Ein Buch gilt als vorhanden, wenn die ISBN ODER Titel und Name übereinstimmen
+ * (ohne Gross-/Kleinschreibung, Satzzeichen und Zusätze wie «: Roman»). Bestehende Bücher werden nie verändert.
+ */
+const authorKey = a => (a || '').normalize('NFC').toLowerCase().replace(/[^\p{L}]+/gu, '');
+function dupIndex(list) {
+  const isbns = new Set(), names = new Set();
+  const nameKey = b => titleKey(b.title) + '|' + authorKey(b.author);
+  const index = {
+    add: b => { const i = normISBN(b.isbn); if (validISBN(i)) isbns.add(i); names.add(nameKey(b)); },
+    has: b => { const i = normISBN(b.isbn); return (validISBN(i) && isbns.has(i)) || names.has(nameKey(b)); }
+  };
+  list.forEach(index.add);
+  return index;
+}
 
 /**
  * Übernimmt gefundene Angaben in ein Buch. Ohne «all» werden nur leere Felder gefüllt.
