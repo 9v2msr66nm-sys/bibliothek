@@ -1,7 +1,7 @@
 import { db } from './db.js';
 import { icon, stars } from './icons.js';
 import { esc, monthYear, fullDate, dateRange, todayISO, uid, pastel, cmp, emptyBook, normalize, shortDate, parseDateInput } from './util.js';
-import { lookupISBN, findCover, normISBN, validISBN, matchTerms, coverSource, KEYS as LOOKUP_KEYS } from './lookup.js';
+import { lookupISBN, findCover, normISBN, validISBN, matchTerms, explainTerms, coverSource, KEYS as LOOKUP_KEYS } from './lookup.js';
 import { readFileText, parseCSV, FIELDS, autoMap, buildBooks, repeatedDate, dupKey } from './import.js';
 import { makeBackup, readBackup, restoreBackup } from './backup.js';
 import { createScanner } from './scan.js';
@@ -516,7 +516,14 @@ const fInput = (label, f, o = {}) => `<label class="fld${S.filled[f] ? ' filled'
 const dateInput = (attr, v, label) => `<input class="din" ${attr} value="${esc(v ? fullDate(v) : '')}" placeholder="–" inputmode="decimal" autocomplete="off" enterkeyhint="done" aria-label="${label}">`;
 const fDate = (label, f) => `<label class="fld"><span class="k">${label}</span>${dateInput(`data-date="${f}"`, getPath(S.draft, f), label)}</label>`;
 const pair = (a, b) => `<div class="pair">${a}${b}</div>`;
-const fbox = (k, html) => (S.filled[k] ? `<div class="filledbox">${html}</div>` : html);
+// Ergänzte Gruppe (Genre, Themen, Tags …): salbeigrün, bei Themen und Tags mit Auslöser je Eintrag
+const fbox = (k, html) => {
+  const f = S.filled[k];
+  if (!f) return html;
+  const why = (f.why || []).filter(w => S.draft[k].includes(w.name));
+  return `<div class="filledbox">${html}${why.length ? `<div class="fwhy">${why.map(w =>
+    `<span><b>${esc(w.name)}</b> ← «${esc(w.t)}» · ${esc(w.src)}</span>`).join('')}</div>` : ''}</div>`;
+};
 function chips(f, opts, { toggle = false, multi = false, add = '' } = {}) {
   const cur = S.draft[f];
   return `<div class="chips">${opts.map(([v, l]) => {
@@ -853,22 +860,24 @@ function fillFromLookup(b, res, all = false) {
     if (v && (all || !b[k]) && b[k] !== v) { ch.push({ k, old: b[k], src: res.src[k], url: (res.links || {})[res.src[k]] }); b[k] = v; }
   }
   if (res.keywords && res.keywords.length) b.keywords = res.keywords;
-  const kwSrc = `Schlagwörter ${res.keywordsSrc || ''}`.trim();
-  const kwUrl = (res.links || {})[(res.keywordsSrc || '').split(', ')[0]];
-  if (!b.themes.length) {
-    const t = matchTerms(res.keywords, S.settings.themes, S.settings.themeAlias);
-    if (t.length) { ch.push({ k: 'themes', old: [], src: kwSrc, url: kwUrl }); b.themes = t; }
-  }
-  if (!b.tags.length) {
-    const t = matchTerms(res.keywords, allTags());
-    if (t.length) { ch.push({ k: 'tags', old: [], src: kwSrc, url: kwUrl }); b.tags = t; }
-  }
+  // Themen und Tags: mit Auslöser, z. B. «Feministisch ← Feminismus» aus den Stichwörtern des Verlags
+  const terms = (k, names, alias) => {
+    const ex = explainTerms(res.kw, names, alias);
+    if (!ex.length) return;
+    ch.push({
+      k, old: [], src: [...new Set(ex.map(e => e.src))].join(' · '), url: ex[0].url,
+      why: ex.map(e => ({ name: e.name, t: e.t, src: e.src }))
+    });
+    b[k] = ex.map(e => e.name);
+  };
+  if (!b.themes.length) terms('themes', S.settings.themes, S.settings.themeAlias);
+  if (!b.tags.length) terms('tags', allTags(), {});
   return ch;
 }
 
 /** Merkt sich im Bearbeiten, welche Felder ergänzt wurden (für Markierung und Verwerfen). */
 function markFilled(changes) {
-  for (const c of changes) if (!S.filled[c.k]) S.filled[c.k] = { old: c.old, src: c.src, url: c.url };
+  for (const c of changes) if (!S.filled[c.k]) S.filled[c.k] = { old: c.old, src: c.src, url: c.url, why: c.why };
 }
 function markCover(c) {
   if (!S.filled.cover) S.filled.cover = { src: coverSource(c.from || ''), url: c.from, oldUrl: S.draft.coverUrl, oldCover: S.draftCover };

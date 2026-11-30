@@ -82,7 +82,7 @@ function parseMarc(xml) {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   const fields = [...doc.getElementsByTagNameNS('*', 'datafield')].map(df => ({
     tag: df.getAttribute('tag'),
-    sub: [...df.getElementsByTagNameNS('*', 'subfield')].map(s => [s.getAttribute('code'), s.textContent.trim()])
+    sub: [...df.getElementsByTagNameNS('*', 'subfield')].map(s => [s.getAttribute('code'), s.textContent.normalize('NFC').trim()])
   }));
   if (!fields.length) return null;
   const id = ([...doc.getElementsByTagNameNS('*', 'controlfield')].find(c => c.getAttribute('tag') === '001') || {}).textContent;
@@ -147,7 +147,12 @@ function parseMarc(xml) {
   out.genre = genre;
 
   // Schlagwörter für die Themen (Normdaten, Orte und Stichwörter des Verlags)
-  out.keywords = ['650', '651', '653', '689'].flatMap(t => all(t).map(f => sf(f, 'a'))).filter(Boolean);
+  // Schlagwörter der Bibliothek (650, 651, 689) und Stichwörter des Verlags (653, aus dem VLB) getrennt
+  const useful = v => v && !/^\(/.test(v);   // ohne «(Produktform)…», «(VLB-WN)…»
+  out.kwLib = [...new Set(['650', '651', '689'].flatMap(t => all(t).map(f => sf(f, 'a'))).filter(useful))];
+  out.kwPub = [...new Set(all('653').flatMap(f => f.sub.filter(s => s[0] === 'a').flatMap(s => s[1].split(';')))
+    .map(v => v.trim()).filter(useful))];
+  out.keywords = [...out.kwLib, ...out.kwPub];
   return out.title ? out : null;
 }
 
@@ -232,18 +237,31 @@ export async function lookupISBN(isbn) {
   if (wd && wd.originalLanguage && wd.originalLanguage === pick('language')) { wd.originalLanguage = ''; wd.originalTitle = ''; }
   // Reihenfolge: offiziell und hochwertig zuerst
   const named = [[dnb, 'DNB'], [sc, 'swisscovery'], [wd, 'Wikidata'], [gb, 'Google Books'], [ol, 'Open Library']].filter(x => x[0]);
+  // Alle Texte in dieselbe Unicode-Form bringen, damit Suche und Themen-Erkennung Umlaute finden
+  for (const [s] of named) for (const k of Object.keys(s)) {
+    if (typeof s[k] === 'string') s[k] = s[k].normalize('NFC');
+    else if (Array.isArray(s[k])) s[k] = s[k].map(v => (typeof v === 'string' ? v.normalize('NFC') : v));
+  }
   const data = {}, src = {};
   for (const k of KEYS) {
     const hit = named.find(([s]) => s[k]);
     if (hit) { data[k] = hit[0][k]; src[k] = hit[1]; }
   }
-  const withKw = named.filter(([s]) => s.keywords && s.keywords.length);
-  const keywords = withKw.flatMap(([s]) => s.keywords);
-  const keywordsSrc = withKw.map(x => x[1]).join(', ');
+  // Stichwörter mit Herkunft, damit die App zeigen kann, woher ein Thema kommt
+  const kw = [];
+  for (const [s, n] of named) {
+    if (s.kwLib || s.kwPub) {
+      for (const t of s.kwLib || []) kw.push({ t, src: `Schlagwörter ${n}`, url: s.link });
+      for (const t of s.kwPub || []) kw.push({ t, src: `Stichwörter Verlag (via ${n})`, url: s.link });
+    } else {
+      for (const t of s.keywords || []) kw.push({ t, src: n === 'Google Books' ? 'Kategorien Google Books' : n, url: s.link });
+    }
+  }
+  const keywords = [...new Set(kw.map(k => k.t))];
   const links = Object.fromEntries(named.filter(([s]) => s.link).map(([s, n]) => [n, s.link]));
   const covers = coverCandidates(isbn);
   if (gb && gb.cover) covers.push(gb.cover);
-  return { data, src, links, keywords, keywordsSrc, covers };
+  return { data, src, links, keywords, kw, covers };
 }
 
 /** Name der Quelle eines Covers */
@@ -278,16 +296,25 @@ const nameRe = n => new RegExp('(?:^|[^\\p{L}])' + n.replace(/[.*+?^${}()|[\]\\]
  * über die eingebauten Regeln der Startliste (auch nach dem Umbenennen, via «alias»)
  * und über den Namen selbst, sodass auch neue Themen und Tags erkannt werden.
  */
+function termMatches(text, n, alias) {
+  if (!n || n.length < 3) return false;
+  text = String(text).normalize('NFC');   // Umlaute einheitlich (die DNB liefert «O» + Pünktchen statt «Ö»)
+  n = n.normalize('NFC');
+  const prize = PRIZE.test(text);
+  const rule = THEME_RULES[alias[n] || n];
+  if (rule && !prize && rule.test(text)) return true;
+  return nameRe(n).test(text) && (!prize || PRIZE.test(n));
+}
 export function matchTerms(keywords, names, alias = {}) {
-  const kw = keywords || [];
-  const all = kw.join(' ; ');
-  const topical = kw.filter(k => !PRIZE.test(k)).join(' ; ');
-  return names.filter(n => {
-    if (!n || n.length < 3) return false;
-    const rule = THEME_RULES[alias[n] || n];
-    if (rule && rule.test(topical)) return true;
-    return nameRe(n).test(PRIZE.test(n) ? all : topical);
-  });
+  return names.filter(n => (keywords || []).some(k => termMatches(k, n, alias)));
+}
+
+/** Wie matchTerms, aber mit Auslöser: [{ name, t (Stichwort), src, url }] */
+export function explainTerms(kw, names, alias = {}) {
+  return names.map(n => {
+    const hit = (kw || []).find(k => termMatches(k.t, n, alias));
+    return hit ? { name: n, ...hit } : null;
+  }).filter(Boolean);
 }
 
 /** ISBN-13 (978…) in die alte 10-stellige Form umwandeln */

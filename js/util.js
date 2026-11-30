@@ -111,5 +111,10 @@ export function normalize(b) {
   for (const k of ['reads', 'themes', 'tags', 'notes']) if (!Array.isArray(n[k])) n[k] = [];
   if (!n.show || typeof n.show !== 'object') n.show = {};
   n.rating = +n.rating || 0;
+  // Umlaute einheitlich speichern (ältere Einträge aus der DNB hatten «O» + Pünktchen statt «Ö»)
+  for (const k of Object.keys(n)) {
+    if (typeof n[k] === 'string') n[k] = n[k].normalize('NFC');
+    else if (Array.isArray(n[k]) && n[k].every(v => typeof v === 'string')) n[k] = n[k].map(v => v.normalize('NFC'));
+  }
   return n;
 }

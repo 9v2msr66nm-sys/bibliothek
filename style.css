@@ -182,6 +182,8 @@ input::placeholder, textarea::placeholder { color: var(--fg); opacity: 1; }
 .ftag { display: inline-flex; align-items: center; gap: 1px; margin-left: 7px; font-weight: 400; text-transform: none; letter-spacing: 0; }
 .ftag button { display: inline-flex; padding: 2px 3px; margin: -4px 0; }
 .ftag .ic { width: 11px; height: 11px; }
+.fwhy { display: flex; flex-direction: column; gap: 3px; margin-top: 10px; font-size: 11px; line-height: 1.4; }
+.fwhy b { font-weight: 500; }
 .fillsum { background: var(--sage); color: #000; border-radius: 6px; padding: 7px 9px; font-size: 11px; line-height: 1.5; }
 .fillsum b { font-weight: 500; }
 .fillsum a, .ftag a { text-decoration: underline; text-underline-offset: 2px; }
