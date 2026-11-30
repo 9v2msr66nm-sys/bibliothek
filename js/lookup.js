@@ -1,3 +1,5 @@
+import { lastName } from './book.js';
+
 // Buchdaten über die ISBN, in dieser Reihenfolge: Deutsche Nationalbibliothek, swisscovery, Wikidata, Google Books, Open Library.
 // Cover: Amazon-Bildadresse, Open Library, Google Books.
 const TIMEOUT = 9000;
@@ -209,7 +211,7 @@ export async function bookDescription(isbn, title = '', author = '') {
     const m = l && (l.member || []).find(x => x.abstract && x.abstract.length);
     if (m) return { text: clean([].concat(m.abstract)[0]), src: 'lobid (Hochschulbibliotheken NRW)', url: String(m.id || '').replace(/#!$/, '') };
   }
-  const last = (author || '').split(',')[0].trim().split(/\s+/).pop();
+  const last = lastName(author);
   if (title && last) {
     const w = await getJSON(`https://de.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`);
     if (w && w.type === 'standard' && w.extract && w.extract.includes(last)) {
@@ -240,7 +242,7 @@ export function quickCoverUrl(isbn) {
 // 3. Wikidata: Werk über Titel (deutsch oder Originaltitel) und Nachname suchen
 const LANG2 = Object.fromEntries(Object.entries(LANG).filter(([k]) => k.length === 2).map(([k, v]) => [v, k]));
 async function fromWikidata(title, author, origTitle, origLang) {
-  const last = (author || '').split(',')[0].trim().split(/\s+/).pop() || '';
+  const last = lastName(author);
   if (!title || last.length < 2) return null;
   const lit = (s, l) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"@${l}`;
   const vals = [lit(title, 'de')];
@@ -309,12 +311,21 @@ export const KEYS = ['title', 'subtitle', 'author', 'translator', 'editor', 'nar
 
 /** Sucht in allen drei Quellen und führt die Angaben zusammen (DNB zuerst). */
 export async function lookupISBN(isbn) {
-  const [dnb, sc, gb, ol] = await Promise.all([fromDNB(isbn), fromSwisscovery(isbn), fromGoogle(isbn), fromOpenLibrary(isbn)]);
-  const found = [dnb, sc, gb, ol].filter(Boolean);
-  if (!found.length) return null;
-  // Wikidata braucht Titel und Name, darum erst danach
+  // 1. Die Bibliotheken (offiziell, meist vollständig)
+  const [dnb, sc] = await Promise.all([fromDNB(isbn), fromSwisscovery(isbn)]);
+  let found = [dnb, sc].filter(Boolean);
   const pick = k => (found.find(s => s[k]) || {})[k] || '';
-  const wd = await fromWikidata(pick('title'), pick('author'), pick('originalTitle'), pick('originalLanguage')).catch(() => null);
+  // 2. Google Books und Open Library nur, wenn danach noch Wichtiges fehlt (spart Anfragen und das Google-Limit)
+  const essentials = ['title', 'author', 'publisher', 'year', 'pages', 'language', 'genre'];
+  let gb = null, ol = null;
+  if (!found.length || essentials.some(k => !pick(k))) {
+    [gb, ol] = await Promise.all([fromGoogle(isbn), fromOpenLibrary(isbn)]);
+    found = [dnb, sc, gb, ol].filter(Boolean);
+  }
+  if (!found.length) return null;
+  // 3. Wikidata (braucht Titel und Name) nur, wenn Genre oder bei Übersetzungen die Originalsprache fehlt
+  const needWd = !pick('genre') || (pick('translator') && !pick('originalLanguage'));
+  const wd = needWd ? await fromWikidata(pick('title'), pick('author'), pick('originalTitle'), pick('originalLanguage')).catch(() => null) : null;
   if (wd && wd.originalLanguage && wd.originalLanguage === pick('language')) { wd.originalLanguage = ''; wd.originalTitle = ''; }
   // Reihenfolge: offiziell und hochwertig zuerst
   const named = [[dnb, 'DNB'], [sc, 'swisscovery'], [wd, 'Wikidata'], [gb, 'Google Books'], [ol, 'Open Library']].filter(x => x[0]);

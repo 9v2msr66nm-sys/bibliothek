@@ -1,5 +1,6 @@
 // Filter und Sortierung der Bibliothek (Bauplan, Abschnitt 6)
 import { cmp } from './util.js';
+import { formatLabel, splitAuthors, lastName, lastReadDate } from './book.js';
 
 export const STATUS_LABELS = { gelesen: 'Gelesen', lesen: 'Am Lesen', wunsch: 'Wunschliste' };
 
@@ -13,8 +14,7 @@ export const SORTS = [
   ['year', 'Erschienen', 'desc']
 ];
 
-export const formatLabel = b => (b.format === 'Buch' ? (b.edition || 'Buch') : b.format);
-const authors = b => (b.author || '').split(/\s*,\s*/).filter(Boolean);
+const authors = b => splitAuthors(b.author);
 const one = v => (v ? [v] : []);
 
 // «Weitere»: [Schlüssel, Bezeichnung, Werte eines Buches]
@@ -52,12 +52,10 @@ export function applyFilter(books, f) {
   });
 }
 
-const lastName = b => { const a = authors(b)[0] || ''; const p = a.split(/\s+/); return p[p.length - 1] || ''; };
-const lastRead = b => (b.reads || []).map(x => x.end || x.start).filter(Boolean).sort().at(-1) || '';
 const KEY = {
   title: b => b.title,
-  author: b => (authors(b).length ? lastName(b) + ' ' + b.author : ''),
-  read: lastRead,
+  author: b => (b.author ? lastName(b.author) + ' ' + b.author : ''),
+  read: lastReadDate,
   added: b => b.createdAt || '',
   rating: b => b.rating || '',
   year: b => b.year || ''

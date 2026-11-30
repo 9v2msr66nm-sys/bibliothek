@@ -1,5 +1,6 @@
-// Ein Buch als A4-PDF: Cover, ausgefüllte Angaben, Zitate und Gedanken. Layout wie Entwurf_PDF-Export.html.
-import { fullDate, dateRange, todayISO, pastel, monthYear } from './util.js';
+// Ein Buch als A4-PDF: Cover mit Titelblock, ausgefüllte Angaben, Zitate und Gedanken (ab neuer Seite).
+import { fullDate, todayISO, pastel, monthYear } from './util.js';
+import { bookRows, statusInfo, orderNotes } from './book.js';
 
 const JSPDF = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';
 let loading = null;
@@ -17,12 +18,12 @@ function loadJsPDF() {
   return loading;
 }
 
-// Die eingebaute PDF-Schrift (Helvetica) kennt nur westeuropäische Zeichen: Rest vereinfachen
+// Die eingebaute PDF-Schrift (Helvetica) kennt nur westeuropäische Zeichen: Rest vereinfachen («ł» → «l»)
 const WIN = /[\x20-\x7E\xA0-\xFF€–—…•‘’“”„‹›ŒœŠšŸŽž]/;
 const safe = s => [...String(s || '').normalize('NFC')].map(c => {
   if (c === '\n' || WIN.test(c)) return c;
   const base = c.normalize('NFD').replace(/[̀-ͯ]/g, '');
-  return [...base].every(x => WIN.test(x)) ? base : ({ 'ł': 'l', 'Ł': 'L', 'ø': 'ø', 'đ': 'd', 'ı': 'i' }[c] || '?');
+  return [...base].every(x => WIN.test(x)) ? base : ({ 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'ı': 'i' }[c] || '?');
 }).join('');
 
 const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -34,62 +35,7 @@ export function pdfFileName(b) {
   return (parts.join(' – ') || 'Buch') + '.pdf';
 }
 
-/** Zitate und Gedanken in der Reihenfolge der App: nach Seite, Antworten unter ihrem Zitat */
-function orderNotes(b) {
-  const ns = b.notes || [];
-  const quoteIds = new Set(ns.filter(n => n.type === 'zitat').map(n => n.id));
-  const roots = ns.filter(n => !(n.type === 'gedanke' && n.replyTo && quoteIds.has(n.replyTo)));
-  const pn = n => { const x = parseInt(n.page, 10); return isNaN(x) ? Infinity : x; };
-  roots.sort((a, c) => (pn(a) === pn(c) ? (a.date || '').localeCompare(c.date || '') : pn(a) < pn(c) ? -1 : 1));
-  return roots.map(n => ({ n, replies: ns.filter(x => x.type === 'gedanke' && x.replyTo === n.id).sort((a, c) => (a.date || '').localeCompare(c.date || '')) }));
-}
-
-/** Angaben, die im Raster stehen (nur ausgefüllte) */
-function facts(b, formatLabel) {
-  const f = [];
-  const add = (k, v) => { if (v) f.push([k, String(v)]); };
-  add('Übersetzt von', b.translator);
-  add('Herausgegeben von', b.editor);
-  add('Verlag', b.publisher);
-  add('Erschienen', b.year);
-  add('Seiten', b.pages);
-  add('Format', formatLabel(b));
-  add('Genre', b.genre);
-  if (b.format === 'Hörbuch') { add('Gelesen von', b.narrator); add('Dauer', b.duration); }
-  add('Sprache', b.language);
-  add('Originalsprache', b.originalLanguage);
-  add('Originaltitel', b.originalTitle);
-  add('Reihe', b.series ? b.series + (b.volume ? `, Band ${b.volume}` : '') : '');
-  add('ISBN', b.isbn);
-  add('Themen', (b.themes || []).join(', '));
-  add('Tags', (b.tags || []).join(', '));
-  const on = b.originDate ? ` am ${fullDate(b.originDate)}` : '', who = b.originWho ? ` von ${b.originWho}` : '';
-  add('Herkunft', b.origin === 'gekauft' ? 'Gekauft' + on
-    : b.origin === 'geschenkt' ? 'Geschenk' + who + (b.originDate ? `, erhalten am ${fullDate(b.originDate)}` : '')
-    : b.origin === 'ausgeliehen' ? 'Geliehen' + who + on
-    : b.originDate ? `Erhalten am ${fullDate(b.originDate)}` : '');
-  add('Preis', b.price);
-  add('Empfohlen von', b.recommendedBy);
-  if (b.lentTo) add('Verliehen an', b.lentTo + (b.lentSince ? `, seit ${fullDate(b.lentSince)}` : '') + (b.lentBack ? `, zurück am ${fullDate(b.lentBack)}` : ''));
-  return f;
-}
-
-/** Status oben neben dem Cover */
-function statusInfo(b) {
-  const out = [];
-  const done = (b.reads || []).filter(r => r.end);
-  if (done.length) out.push(['Gelesen', done.map(r => dateRange(r.start, r.end)).join('\n')]);
-  if (b.status === 'lesen') {
-    const cur = (b.reads || []).filter(r => r.start && !r.end).at(-1);
-    out.push(['Am Lesen seit', cur ? fullDate(cur.start) : 'Am Lesen']);
-    if (b.currentPage) out.push(['Seite', b.pages ? `${b.currentPage} von ${b.pages}` : b.currentPage]);
-  }
-  if (b.status === 'wunsch') out.push(['Auf der Wunschliste seit', b.wishSince ? fullDate(b.wishSince) : 'Wunschliste']);
-  if (b.status === 'gelesen' && !done.length) out.push(['Status', 'Gelesen']);
-  return out;
-}
-
-export async function bookPdf(b, coverBlob, formatLabel) {
+export async function bookPdf(b, coverBlob) {
   const JsPDF = await loadJsPDF();
   const doc = new JsPDF({ unit: 'mm', format: 'a4' });
   const W = 210, H = 297, M = 20, BOTTOM = H - 22;
@@ -99,7 +45,8 @@ export async function bookPdf(b, coverBlob, formatLabel) {
   const wrap = (t, w, style, size) => { font(style, size); return doc.splitTextToSize(safe(t), w); };
   const label = (t, x, y) => { font('bold', 6.5); doc.setCharSpace(0.3); doc.text(safe(t).toUpperCase(), x, y); doc.setCharSpace(0); };
   let y = M;
-  const ensure = h => { if (y + h > BOTTOM) { doc.addPage(); y = M; } };
+  const newPage = () => { doc.addPage(); y = M; };
+  const ensure = h => { if (y + h > BOTTOM) newPage(); };
 
   // Cover (Bild oder Pastellfläche mit Titel)
   const cw = 52, ch = 78;
@@ -123,7 +70,7 @@ export async function bookPdf(b, coverBlob, formatLabel) {
     doc.setTextColor(0, 0, 0);
   }
 
-  // Titel, Untertitel, Name, Status und Bewertung rechts vom Cover, unten bündig mit der Coverkante
+  // Titelblock rechts vom Cover, unten bündig mit der Coverkante
   const rx = M + cw + 10, rw = W - M - rx;
   const tl = wrap(b.title, rw, 'bold', 16);
   const sl = b.subtitle ? wrap(b.subtitle, rw, 'normal', 10) : [];
@@ -151,14 +98,13 @@ export async function bookPdf(b, coverBlob, formatLabel) {
     }
     ry += stH;
   }
-  // Abstand zwischen Cover mit Titelblock und den Angaben
-  y = Math.max(y + ch, ry) + 18;
+  y = Math.max(y + ch, ry) + 18;   // Abstand zu den Angaben
 
-  // Angaben in drei Spalten
+  // Angaben in drei Spalten (dieselben wie in den Details, ohne Name, Lesestand und Bewertung)
   const cols = 3, gap = 8, colW = (W - 2 * M - (cols - 1) * gap) / cols;
-  const f = facts(b, formatLabel);
-  for (let i = 0; i < f.length; i += cols) {
-    const row = f.slice(i, i + cols).map(([k, v]) => [k, wrap(v, colW, 'normal', 9.5)]);
+  const facts = bookRows(b).flat().filter(f => !['author', 'status', 'rating'].includes(f.key));
+  for (let i = 0; i < facts.length; i += cols) {
+    const row = facts.slice(i, i + cols).map(f => [f.k, wrap(f.v, colW, 'normal', 9.5)]);
     const h = 4.2 + Math.max(...row.map(r => r[1].length)) * lh(9.5) + 4;
     ensure(h);
     row.forEach(([k, vl], c) => {
@@ -170,33 +116,42 @@ export async function bookPdf(b, coverBlob, formatLabel) {
     y += h;
   }
 
-  // Zitate und Gedanken: immer auf einer neuen Seite, Überschrift in kleinen Grossbuchstaben
+  // Zitate und Gedanken: immer ab einer neuen Seite. Lange Texte laufen Zeile für Zeile auf die nächste Seite weiter.
   const blocks = orderNotes(b);
   if (blocks.length) {
-    doc.addPage();
-    y = M;
+    newPage();
     label('Zitate und Gedanken', M, y);
     y += 10;
     const tw = W - 2 * M;
+    // Text zeilenweise setzen; bei Antworten den feinen Strich links Zeile für Zeile mitziehen
+    const lines = (ls, x, style, size, rule) => {
+      for (const l of ls) {
+        if (y + lh(size) > BOTTOM) newPage();
+        font(style, size);
+        doc.text(l, x, y + pt(size) * 0.8);
+        if (rule) { doc.setLineWidth(0.2); doc.line(M + 0.6, y - 0.6, M + 0.6, y + lh(size)); }
+        y += lh(size);
+      }
+    };
+    const date = (d, x, rule) => {
+      if (!d) return;
+      if (y + 4 > BOTTOM) newPage();
+      font('normal', 8); doc.text(safe(monthYear(d)), x, y + 2);
+      if (rule) doc.line(M + 0.6, y - 0.6, M + 0.6, y + 4);
+      y += 4;
+    };
     for (const { n, replies } of blocks) {
       const isQ = n.type === 'zitat';
-      const main = wrap(isQ ? `«${n.text}»` : n.text, tw, isQ ? 'bold' : 'italic', isQ ? 10 : 9.5);
-      const reps = replies.map(r => ({ r, l: wrap(r.text, tw - 4, 'italic', 9.5) }));
-      const h = (n.page ? 4 : 0) + main.length * lh(isQ ? 10 : 9.5) + (!isQ && n.date ? 4 : 0)
-        + reps.reduce((s, x) => s + 3 + x.l.length * lh(9.5) + (x.r.date ? 4 : 0), 0) + 6;
-      ensure(Math.min(h, BOTTOM - M));
+      const size = isQ ? 10 : 9.5;
+      const main = wrap(isQ ? `«${n.text}»` : n.text, tw, isQ ? 'bold' : 'italic', size);
+      ensure((n.page ? 4 : 0) + Math.min(3, main.length) * lh(size));   // Seitenzahl nicht allein am Seitenende
       if (n.page) { label(`S. ${n.page}`, M, y); y += 4; }
-      font(isQ ? 'bold' : 'italic', isQ ? 10 : 9.5);
-      doc.text(main, M, y + pt(isQ ? 10 : 9.5) * 0.8);
-      y += main.length * lh(isQ ? 10 : 9.5);
-      if (!isQ && n.date) { font('normal', 8); doc.text(safe(monthYear(n.date)), M, y + 2); y += 4; }
-      for (const { r, l } of reps) {
+      lines(main, M, isQ ? 'bold' : 'italic', size, false);
+      if (!isQ) date(n.date, M, false);
+      for (const r of replies) {
         y += 3;
-        const top = y;
-        font('italic', 9.5); doc.text(l, M + 4, y + pt(9.5) * 0.8);
-        y += l.length * lh(9.5);
-        if (r.date) { font('normal', 8); doc.text(safe(monthYear(r.date)), M + 4, y + 2); y += 4; }
-        doc.setLineWidth(0.2); doc.line(M + 0.6, top - 1, M + 0.6, y);
+        lines(wrap(r.text, tw - 4, 'italic', 9.5), M + 4, 'italic', 9.5, true);
+        date(r.date, M + 4, true);
       }
       y += 6;
     }

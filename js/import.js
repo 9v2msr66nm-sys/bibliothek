@@ -146,17 +146,6 @@ function origin(s) {
 }
 const list = s => (s || '').split(/[,;]/).map(x => x.trim()).filter(Boolean);
 
-/** Findet ein Datum, das bei vielen Büchern gleich ist (vermutlich das Erfassungsdatum der alten App). */
-export function repeatedDate(rows, map) {
-  const i = map.received;
-  if (i == null || i < 0) return null;
-  const cnt = {};
-  for (const r of rows) { const v = (r[i] || '').trim(); if (v) cnt[v] = (cnt[v] || 0) + 1; }
-  const top = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0];
-  if (top && top[1] >= 10 && top[1] >= rows.length * 0.2) return { value: top[0], count: top[1] };
-  return null;
-}
-
 export function buildBooks(rows, map, opts) {
   const get = (r, k) => (map[k] != null && map[k] >= 0 ? (r[map[k]] || '').trim() : '');
   const books = [];
@@ -193,7 +182,7 @@ export function buildBooks(rows, map, opts) {
     b.rating = rating >= 1 && rating <= 5 ? rating : 0;
     b.origin = origin(get(r, 'origin'));
     const rec = get(r, 'received');
-    b.originDate = opts.dropDate && rec === opts.dropDate ? '' : parseDate(rec);
+    b.originDate = parseDate(rec);
     b.price = get(r, 'price').replace(',', '.');
     if (b.price && !/[1-9]/.test(b.price)) b.price = '';
     const note = get(r, 'notes');
@@ -203,4 +192,3 @@ export function buildBooks(rows, map, opts) {
   return books;
 }
 
-export const dupKey = b => (b.isbn ? 'i' + b.isbn : 't' + (b.title + '|' + b.author).toLowerCase());

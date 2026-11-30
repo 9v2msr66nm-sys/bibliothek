@@ -47,7 +47,7 @@ a { color: inherit; text-decoration: none; }
 .small { font-size: 11px; line-height: 1.5; }
 .hint { font-style: italic; }
 .hint-tight { margin: -8px 0 18px; }
-.note-i { font-style: italic; font-size: 12px; margin-bottom: 26px; }
+.gap { margin-bottom: 26px; }
 
 /* Cover */
 .cv { aspect-ratio: 2 / 3; border-radius: 2px; overflow: hidden; position: relative; display: block; container-type: inline-size; }
@@ -187,7 +187,6 @@ input::placeholder, textarea::placeholder { color: var(--fg); opacity: 1; }
 .readrow .ib { width: 28px; height: 28px; }
 .ecv { display: flex; gap: 16px; align-items: flex-end; margin: 6px 0 0; }
 .ecv .cvbox { position: relative; width: 84px; flex: none; align-self: flex-start; }
-.ecv .cvbox input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
 .cam { position: absolute; right: 5px; bottom: 5px; width: 26px; height: 26px; border-radius: 50%;
   background: #000; color: #fff; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .cam .ic { width: 15px; height: 15px; }
