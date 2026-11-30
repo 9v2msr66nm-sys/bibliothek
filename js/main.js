@@ -118,6 +118,7 @@ function parseRoute() {
   if (p === 'einstellungen/themen') return { name: 'themes', p };
   if (p === 'einstellungen/statistik') return { name: 'stats', p };
   if (p === 'einstellungen/tags') return { name: 'tags', p };
+  if (p === 'einstellungen/ergaenzen') return { name: 'enrich', p };
   if (p === 'einstellungen/anleitung') return { name: 'help', p };
   if (p === 'import') return { name: 'import', p };
   if (p === 'filter') return { name: 'filter', p };
@@ -634,7 +635,7 @@ VIEWS.settings = () => {
     ${linkRow('Themen verwalten', 'go', 'data-to="einstellungen/themen"')}
     ${linkRow('Tags verwalten', 'go', 'data-to="einstellungen/tags"')}
     ${linkRow('Importieren', 'go', 'data-to="import"')}
-    ${S.books.some(b => b.isbn) ? linkRow(`Fehlende Angaben und Cover ergänzen${missing ? ` (${missing} ohne Cover)` : ''}`, 'enrichAll') : ''}
+    ${S.books.some(b => b.isbn) ? linkRow(`Fehlende Angaben und Cover ergänzen${missing ? ` (${missing} ohne Cover)` : ''}`, 'go', 'data-to="einstellungen/ergaenzen"') : ''}
     ${linkRow('Backup sichern', 'backupSave')}
     <label class="row"><span>Backup laden</span>${icon('chevR')}<input type="file" accept="application/json,.json" data-change="backupLoad"></label>
     <div class="k mt">Hilfe</div>
@@ -823,7 +824,7 @@ VIEWS.import = () => {
       ? `<p class="p">${I.done.count} ${I.done.count === 1 ? 'Buch' : 'Bücher'} importiert${I.done.skipped ? `, ${I.done.skipped} übersprungen (schon vorhanden)` : ''}.</p>`
       : '';
     if (e) s += `<p class="p" id="prog">${enrichText()}</p>`;
-    else if (I.done.count) s += `<p class="p">Jetzt Cover und fehlende Angaben (Untertitel, Übersetzung, Verlag, Originalsprache, Genre, Themen …) über die ISBN suchen? Das braucht Internet und dauert etwa zwei Minuten.</p><button class="btn pri" data-act="enrichImported">Angaben und Cover ergänzen</button> `;
+    else if (I.done.count) s += `<p class="p">Jetzt Cover und fehlende Angaben (Untertitel, Übersetzung, Verlag, Originalsprache, Genre, Themen …) über die ISBN suchen? Das braucht Internet und dauert etwa zwei Minuten.</p><button class="btn pri" data-act="go" data-to="einstellungen/ergaenzen">Angaben und Cover ergänzen</button> `;
     return h + s + ` <button class="btn" data-act="go" data-to="">Zur Bibliothek</button>`;
   }
   const opts = I.opts;
@@ -853,9 +854,12 @@ VIEWS.import = () => {
  * Die Schlagwörter werden am Buch gemerkt, damit neue Themen später ohne Internet erkannt werden.
  * Ergebnis: Liste der Änderungen [{ k, old, src }].
  */
-function fillFromLookup(b, res, all = false) {
+function fillFromLookup(b, res, all = false, fields = null) {
   const ch = [];
+  // «fields» (Ergänzen-Seite): nur die gewählten Angaben; Band gehört zur Reihe, Titel und Sprecher:in nie
+  const allowed = k => !fields || (k === 'volume' ? fields.series : k !== 'title' && k !== 'narrator' && fields[k]);
   for (const k of LOOKUP_KEYS) {
+    if (!allowed(k)) continue;
     const v = res.data[k];
     if (v && (all || !b[k]) && b[k] !== v) { ch.push({ k, old: b[k], src: res.src[k], url: (res.links || {})[res.src[k]] }); b[k] = v; }
   }
@@ -870,8 +874,8 @@ function fillFromLookup(b, res, all = false) {
     });
     b[k] = ex.map(e => e.name);
   };
-  if (!b.themes.length) terms('themes', S.settings.themes, S.settings.themeAlias);
-  if (!b.tags.length) terms('tags', allTags(), {});
+  if (!b.themes.length && (!fields || fields.themes)) terms('themes', S.settings.themes, S.settings.themeAlias);
+  if (!b.tags.length && (!fields || fields.tags)) terms('tags', allTags(), {});
   return ch;
 }
 
@@ -899,22 +903,35 @@ async function offerTheme(t, field = 'themes') {
 function enrichText() {
   const e = S.enrich;
   if (!e) return '';
-  if (e.running) return `Ergänze Angaben und Cover … ${e.n} von ${e.total}`;
-  return `Fertig: ${e.filled} ${e.filled === 1 ? 'Buch' : 'Bücher'} mit neuen Angaben, ${e.found} neue Cover.`
-    + (e.noCover ? ` ${e.noCover} ${e.noCover === 1 ? 'Buch hat' : 'Bücher haben'} weiterhin kein Cover; dafür kannst du beim Bearbeiten ein Foto machen.` : '');
+  if (e.running) return `Ergänze … ${e.n} von ${e.total}`;
+  return `Fertig: ${e.filled} ${e.filled === 1 ? 'Buch' : 'Bücher'} mit neuen Angaben`
+    + (e.covers ? `, ${e.found} neue Cover.` : '.')
+    + (e.covers && e.noCover ? ` ${e.noCover} ${e.noCover === 1 ? 'Buch hat' : 'Bücher haben'} weiterhin kein Cover; dafür kannst du beim Bearbeiten ein Foto machen.` : '');
 }
 
-/** Sucht für alle Bücher mit ISBN fehlende Angaben, Themen und Cover. Vorhandenes bleibt unverändert. */
+// Was «Ergänzen» füllen darf (Einstellungen → Ergänzen). Themen und Tags sind zu Beginn aus.
+const ENRICH_FIELDS = [
+  ['author', 'Geschrieben von'], ['subtitle', 'Untertitel'], ['translator', 'Übersetzt von'],
+  ['editor', 'Herausgegeben von'], ['publisher', 'Verlag'], ['year', 'Erschienen'], ['pages', 'Seiten'],
+  ['language', 'Sprache'], ['originalLanguage', 'Originalsprache'], ['originalTitle', 'Originaltitel'],
+  ['series', 'Reihe und Band'], ['edition', 'Ausgabe'], ['genre', 'Genre'], ['themes', 'Themen'], ['tags', 'Tags']
+];
+const ENRICH_DEFAULT = Object.fromEntries([['cover', true], ...ENRICH_FIELDS.map(([k]) => [k, k !== 'themes' && k !== 'tags'])]);
+const enrichOpts = () => ({ ...ENRICH_DEFAULT, ...(S.settings.enrich || {}) });
+
+/** Sucht für alle Bücher mit ISBN die gewählten fehlenden Angaben und Cover. Vorhandenes bleibt unverändert. */
 async function enrich(ids) {
   if (S.enrich && S.enrich.running) return;
-  const todo = ids.map(book).filter(b => b && validISBN(b.isbn));
-  S.enrich = { n: 0, total: todo.length, found: 0, filled: 0, noCover: 0, running: true };
+  const o = enrichOpts();
+  const anyField = ENRICH_FIELDS.some(([k]) => o[k]);
+  const todo = ids.map(book).filter(b => b && validISBN(b.isbn) && (anyField || (o.cover && !hasCover(b))));
+  S.enrich = { n: 0, total: todo.length, found: 0, filled: 0, noCover: 0, covers: o.cover, running: true };
   rerender();
   for (const b of todo) {
     try {
-      const res = await lookupISBN(b.isbn);
-      if (res && fillFromLookup(b, res).length) S.enrich.filled++;
-      if (!hasCover(b)) {
+      const res = anyField ? await lookupISBN(b.isbn) : null;
+      if (res && fillFromLookup(b, res, false, o).length) S.enrich.filled++;
+      if (o.cover && !hasCover(b)) {
         const c = await findCover(b.isbn, res && res.covers);
         if (c && c.blob) { await db.putCover(b.id, c.blob); setCoverBlob(b.id, c.blob); S.enrich.found++; }
         else if (c && c.url) { b.coverUrl = c.url; S.enrich.found++; }
@@ -927,8 +944,29 @@ async function enrich(ids) {
     if (p) p.textContent = enrichText();
   }
   S.enrich.running = false;
-  if (S.route.name === 'import' || S.route.name === 'settings') rerender();
+  if (['import', 'settings', 'enrich'].includes(S.route.name)) rerender();
 }
+
+VIEWS.enrich = () => {
+  const o = enrichOpts(), e = S.enrich;
+  const withIsbn = S.books.filter(b => validISBN(b.isbn)).length;
+  const noCover = S.books.filter(b => validISBN(b.isbn) && !hasCover(b)).length;
+  const row = (k, l) => toggleRow(l, k, o[k], 'enrField');
+  return `<header class="top">
+      <button class="ib" data-act="back" data-to="einstellungen" aria-label="Zurück">${icon('chevL')}</button>
+      <span class="ttl">Ergänzen</span><span class="ib"></span>
+    </header>
+    <p class="p">Die App sucht für alle ${withIsbn} Bücher mit ISBN bei DNB, swisscovery, Wikidata, Google Books und Open Library. Sie füllt nur <b>leere</b> Felder, was schon ausgefüllt ist, bleibt unverändert.</p>
+    <div class="k mt">Cover</div>
+    ${row('cover', `Fehlende Cover suchen (${noCover} ohne Cover)`)}
+    <div class="k mt">Angaben</div>
+    <div class="chips"><button class="ch" data-act="enrAll" data-v="1">Alle</button><button class="ch" data-act="enrAll" data-v="0">Keine</button></div>
+    ${ENRICH_FIELDS.map(([k, l]) => row(k, l)).join('')}
+    <p class="small">Themen und Tags werden nur bei Büchern ergänzt, die noch keine haben.</p>
+    <div class="mt">${e && e.running
+      ? `<p class="p" id="prog">${enrichText()}</p>`
+      : `${e ? `<p class="p" id="prog">${enrichText()}</p>` : ''}<button class="btn pri" data-act="enrStart">Ergänzen starten</button>`}</div>`;
+};
 
 /* ================= Blätter (von unten) ================= */
 
@@ -1346,7 +1384,23 @@ const ACT = {
     for (const b of S.books) if (b.themes.includes(t)) { b.themes = b.themes.filter(x => x !== t); await saveBook(b); }
     rerender();
   },
-  enrichAll: () => { go('import'); S.imp = { done: { count: 0, skipped: 0, ids: [] } }; enrich(S.books.map(b => b.id)); },
+  enrField: async el => {
+    const k = el.dataset.k;
+    S.settings.enrich = { ...enrichOpts(), [k]: !enrichOpts()[k] };
+    await saveSettings();
+    rerender();
+  },
+  enrAll: async el => {
+    const on = el.dataset.v === '1';
+    S.settings.enrich = { ...enrichOpts(), ...Object.fromEntries(ENRICH_FIELDS.map(([k]) => [k, on])) };
+    await saveSettings();
+    rerender();
+  },
+  enrStart: () => {
+    const o = enrichOpts();
+    if (!o.cover && !ENRICH_FIELDS.some(([k]) => o[k])) { alert('Bitte wähle zuerst, was ergänzt werden soll.'); return; }
+    enrich(S.books.map(b => b.id));
+  },
 
   // Import
   impOpt: el => {
@@ -1366,7 +1420,6 @@ const ACT = {
     S.enrich = null;
     rerender();
   },
-  enrichImported: () => enrich(S.imp.done.ids),
 
   // Backup
   backupSave: async () => {
@@ -1517,7 +1570,7 @@ document.addEventListener('touchend', e => {
   if (r.name === 'kurz') { if (dx < 0) go(`buch/${r.id}/details`); else back(''); }
   else if (r.name === 'details' && dx > 0) back(`buch/${r.id}`);
   else if (['settings', 'import'].includes(r.name) && dx > 0) back('');
-  else if (['fields', 'themes', 'tags', 'stats', 'help'].includes(r.name) && dx > 0) back('einstellungen');
+  else if (['fields', 'themes', 'tags', 'stats', 'help', 'enrich'].includes(r.name) && dx > 0) back('einstellungen');
   else if (r.name === 'filter' && dx > 0) back('');
   else if (r.name === 'filterMore' && dx > 0) back('filter');
 }, { passive: true });
