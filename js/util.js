@@ -41,6 +41,37 @@ export function todayISO() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** «2026-11-30» → «30.11.26» (zum Bearbeiten) */
+export function shortDate(s) {
+  const p = parts(s);
+  if (!p) return '';
+  return `${p.d ? String(p.d).padStart(2, '0') + '.' : ''}${String(p.m).padStart(2, '0')}.${String(p.y).slice(2)}`;
+}
+
+/**
+ * Eingetipptes Datum lesen: «30.11.26», «30.11.2026», «30,11,26», «301126», «30.11.» (dieses Jahr),
+ * «30. Nov 2026» oder «30. November 2026». Ergebnis: «2026-11-30», '' (leer) oder null (unlesbar).
+ */
+const MONTH_ABBR = ['jan', 'feb', 'mär', 'apr', 'mai', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dez'];
+export function parseDateInput(s) {
+  s = (s || '').trim().toLowerCase().replace(/maerz|marz/, 'märz');
+  if (!s) return '';
+  let d, m, y, x;
+  if ((x = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s))) [, y, m, d] = x;
+  else if ((x = /^(\d{1,2})[.,/\-\s]+(\d{1,2})(?:[.,/\-\s]+(\d{2}|\d{4}))?\.?$/.exec(s))) [, d, m, y] = x;
+  else if ((x = /^(\d{2})(\d{2})(\d{2}|\d{4})$/.exec(s))) [, d, m, y] = x;
+  else if ((x = /^(\d{1,2})\.?\s*([a-zä]{3})[a-zä]*\.?\s*(\d{2}|\d{4})?$/.exec(s))) {
+    d = x[1]; m = MONTH_ABBR.indexOf(x[2]) + 1; y = x[3];
+    if (!m) return null;
+  } else return null;
+  d = +d; m = +m;
+  y = y ? +y : new Date().getFullYear();
+  if (y < 100) y += y <= (new Date().getFullYear() % 100) + 5 ? 2000 : 1900;
+  const t = new Date(y, m - 1, d);
+  if (t.getFullYear() !== y || t.getMonth() !== m - 1 || t.getDate() !== d) return null;
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
 export const uid = () => (crypto.randomUUID ? crypto.randomUUID()
   : Date.now().toString(36) + Math.random().toString(36).slice(2));
 

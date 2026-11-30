@@ -1,6 +1,6 @@
 import { db } from './db.js';
 import { icon, stars } from './icons.js';
-import { esc, monthYear, fullDate, dateRange, todayISO, uid, pastel, cmp, emptyBook, normalize } from './util.js';
+import { esc, monthYear, fullDate, dateRange, todayISO, uid, pastel, cmp, emptyBook, normalize, shortDate, parseDateInput } from './util.js';
 import { lookupISBN, findCover, normISBN, validISBN, matchTerms, coverSource, KEYS as LOOKUP_KEYS } from './lookup.js';
 import { readFileText, parseCSV, FIELDS, autoMap, buildBooks, repeatedDate, dupKey } from './import.js';
 import { makeBackup, readBackup, restoreBackup } from './backup.js';
@@ -11,21 +11,25 @@ import { SORTS, MORE, STATUS_LABELS, emptyFilter, applyFilter, sortBooks, bubble
 
 const GENRES = ['Roman', 'Erzählung', 'Sachbuch', 'Essay', 'Memoir', 'Lyrik', 'Graphic Novel'];
 const STATUS = [['gelesen', 'Gelesen'], ['lesen', 'Am Lesen'], ['wunsch', 'Wunschliste']];
-const ORIGIN = [['gekauft', 'Gekauft'], ['geschenkt', 'Geschenkt'], ['ausgeliehen', 'Ausgeliehen']];
+// Interne Werte bleiben gleich (ältere Daten), angezeigt wird: Gekauft · Geschenk · Geliehen
+const ORIGIN = [['gekauft', 'Gekauft'], ['geschenkt', 'Geschenk'], ['ausgeliehen', 'Geliehen']];
 const DEFAULTS = {
   theme: 'auto', font: 'helvetica', view: 'grid',
   sort: { by: 'title', dir: 'asc' },
   kurz: { readDate: true, rating: true, startDate: true, page: true, wishSince: true, recommended: true },  // + weitere, siehe KURZ_EXTRA
   themes: ['Queer', 'Feministisch', 'Trans', 'Migration', 'Klasse', 'Behinderung', 'Körper', 'Familie', 'Erinnerung', 'Natur', 'Schweiz'],
-  themeAlias: {}
+  themeAlias: {},
+  tags: [],          // angelegte Tags (auch ohne Buch)
+  kurzExtra: {}      // weitere Angaben der Kurzansicht: { xGenre: ['gelesen', 'lesen'] }
 };
+const STATUS_KEYS = ['gelesen', 'lesen', 'wunsch'];
 // Angaben der Kurzansicht: [Schlüssel, Bezeichnung, Status]
 const KURZ = [
   ['readDate', 'Gelesen (Monat und Jahr)', 'gelesen'], ['rating', 'Bewertung', 'gelesen'],
   ['startDate', 'Am Lesen seit', 'lesen'], ['page', 'Seite', 'lesen'],
   ['wishSince', 'Auf der Wunschliste seit', 'wunsch'], ['recommended', 'Empfohlen von', 'wunsch']
 ];
-// Weitere Angaben, die bei allen Büchern in der Kurzansicht stehen können (Standard: aus)
+// Weitere Angaben, die je nach Status in der Kurzansicht stehen können (Standard: nirgends)
 const KURZ_EXTRA = [
   ['xGenre', 'Genre', b => esc(b.genre)],
   ['xThemes', 'Themen', b => esc(b.themes.join(', '))],
@@ -42,7 +46,8 @@ const KURZ_EXTRA = [
   ['xOrigin', 'Herkunft', b => originText(b)],
   ['xLent', 'Verliehen an', b => (b.lentTo && !b.lentBack ? esc(b.lentTo) : '')]
 ];
-for (const [k] of KURZ_EXTRA) DEFAULTS.kurz[k] = false;
+const isExtra = k => KURZ_EXTRA.some(x => x[0] === k);
+const extraStatuses = k => S.settings.kurzExtra[k] || [];
 
 const app = document.getElementById('app');
 const S = {
@@ -94,9 +99,10 @@ function lastRead(b) {
   return r.sort((a, c) => (a.start || a.end).localeCompare(c.start || c.end)).at(-1);
 }
 function showField(b, k) {
-  return b.show && k in b.show ? b.show[k] : S.settings.kurz[k];
+  if (b.show && k in b.show) return b.show[k];
+  return isExtra(k) ? extraStatuses(k).includes(b.status) : S.settings.kurz[k];
 }
-const allTags = () => [...new Set(S.books.flatMap(b => b.tags))].sort(cmp);
+const allTags = () => [...new Set([...(S.settings.tags || []), ...S.books.flatMap(b => b.tags)])].sort(cmp);
 
 /* ================= Navigation ================= */
 
@@ -111,6 +117,8 @@ function parseRoute() {
   if (p === 'einstellungen/felder') return { name: 'fields', p };
   if (p === 'einstellungen/themen') return { name: 'themes', p };
   if (p === 'einstellungen/statistik') return { name: 'stats', p };
+  if (p === 'einstellungen/tags') return { name: 'tags', p };
+  if (p === 'einstellungen/anleitung') return { name: 'help', p };
   if (p === 'import') return { name: 'import', p };
   if (p === 'filter') return { name: 'filter', p };
   if (p === 'filter/weitere') return { name: 'filterMore', p };
@@ -385,8 +393,8 @@ function originText(b) {
   const on = b.originDate ? ` am ${fullDate(b.originDate)}` : '';
   const who = b.originWho ? ` von ${esc(b.originWho)}` : '';
   if (b.origin === 'gekauft') return 'Gekauft' + on;
-  if (b.origin === 'geschenkt') return 'Geschenkt' + who + on;
-  if (b.origin === 'ausgeliehen') return 'Ausgeliehen' + who + on;
+  if (b.origin === 'geschenkt') return 'Geschenk' + who + (b.originDate ? `, erhalten am ${fullDate(b.originDate)}` : '');
+  if (b.origin === 'ausgeliehen') return 'Geliehen' + who + on;
   return b.originDate ? `Erhalten am ${fullDate(b.originDate)}` : '';
 }
 const formatLabel = b => (b.format === 'Buch' ? (b.edition || 'Buch') : b.format);
@@ -504,7 +512,9 @@ function draftCoverSrc() {
 }
 
 const fInput = (label, f, o = {}) => `<label class="fld${S.filled[f] ? ' filled' : ''}"><span class="k">${label}${fillTag(f)}</span><input data-f="${f}" value="${esc(getPath(S.draft, f))}" placeholder="–" autocomplete="off"${o.num ? ' inputmode="numeric"' : ''}${o.dec ? ' inputmode="decimal"' : ''}${o.words ? ' autocapitalize="words"' : ''}></label>`;
-const fDate = (label, f) => { const v = getPath(S.draft, f); return `<label class="fld date"><span class="k">${label}</span><span class="v">${v ? fullDate(v) : '–'}</span><input type="date" data-f="${f}" value="${esc(v)}" aria-label="${label}"></label>`; };
+// Datum zum Eintippen: beim Bearbeiten «30.11.26», sonst «30. November 2026»
+const dateInput = (attr, v, label) => `<input class="din" ${attr} value="${esc(v ? fullDate(v) : '')}" placeholder="–" inputmode="decimal" autocomplete="off" enterkeyhint="done" aria-label="${label}">`;
+const fDate = (label, f) => `<label class="fld"><span class="k">${label}</span>${dateInput(`data-date="${f}"`, getPath(S.draft, f), label)}</label>`;
 const pair = (a, b) => `<div class="pair">${a}${b}</div>`;
 const fbox = (k, html) => (S.filled[k] ? `<div class="filledbox">${html}</div>` : html);
 function chips(f, opts, { toggle = false, multi = false, add = '' } = {}) {
@@ -563,8 +573,8 @@ VIEWS.edit = r => {
 
     <div class="sec">Herkunft</div>
     ${chips('origin', ORIGIN, { toggle: true })}
-    ${pair(fDate(d.origin === 'geschenkt' ? 'Geschenkt am' : d.origin === 'ausgeliehen' ? 'Ausgeliehen am' : 'Gekauft am', 'originDate'), fInput('Preis', 'price', { dec: 1 }))}
-    ${fInput(d.origin === 'ausgeliehen' ? 'Ausgeliehen von' : 'Geschenkt von', 'originWho', { words: 1 })}
+    ${pair(fDate(d.origin === 'geschenkt' ? 'Erhalten am' : d.origin === 'ausgeliehen' ? 'Geliehen am' : 'Gekauft am', 'originDate'), fInput('Preis', 'price', { dec: 1 }))}
+    ${fInput(d.origin === 'ausgeliehen' ? 'Geliehen von' : 'Geschenk von', 'originWho', { words: 1 })}
     ${fInput('Empfohlen von', 'recommendedBy', { words: 1 })}
     ${fInput('Verliehen an', 'lentTo', { words: 1 })}
     ${pair(fDate('Verliehen seit', 'lentSince'), fDate('Zurück am', 'lentBack'))}
@@ -615,23 +625,32 @@ VIEWS.settings = () => {
     ${linkRow('Statistik', 'go', 'data-to="einstellungen/statistik"')}
     <div class="k mt">Daten</div>
     ${linkRow('Themen verwalten', 'go', 'data-to="einstellungen/themen"')}
+    ${linkRow('Tags verwalten', 'go', 'data-to="einstellungen/tags"')}
     ${linkRow('Importieren', 'go', 'data-to="import"')}
     ${S.books.some(b => b.isbn) ? linkRow(`Fehlende Angaben und Cover ergänzen${missing ? ` (${missing} ohne Cover)` : ''}`, 'enrichAll') : ''}
     ${linkRow('Backup sichern', 'backupSave')}
     <label class="row"><span>Backup laden</span>${icon('chevR')}<input type="file" accept="application/json,.json" data-change="backupLoad"></label>
+    <div class="k mt">Hilfe</div>
+    ${linkRow('Anleitung', 'go', 'data-to="einstellungen/anleitung"')}
     <div class="foot">${S.books.length} ${S.books.length === 1 ? 'Buch' : 'Bücher'} · nur auf diesem Gerät gespeichert</div>`;
 };
 
 VIEWS.fields = () => {
-  const grp = (title, st) => `<div class="k mt">${title}</div>${KURZ.filter(x => x[2] === st).map(([k, l]) => toggleRow(l, k, S.settings.kurz[k])).join('')}`;
+  // Pro Status: zuerst die Standard-Angaben, dann die dorthin gewählten weiteren Angaben
+  const grp = (title, st) => `<div class="k mt">${title}</div>
+    ${KURZ.filter(x => x[2] === st).map(([k, l]) => toggleRow(l, k, S.settings.kurz[k])).join('')}
+    ${KURZ_EXTRA.filter(([k]) => extraStatuses(k).includes(st)).map(([k, l]) =>
+      `<div class="row"><button class="rowl" data-act="extraPick" data-k="${k}">${l}</button><button class="tg on" data-act="extraOff" data-k="${k}" data-st="${st}" role="switch" aria-checked="true" aria-label="${l} hier ausblenden"></button></div>`).join('')}`;
+  const free = KURZ_EXTRA.filter(([k]) => !extraStatuses(k).length);
   return `<header class="top">
       <button class="ib" data-act="back" data-to="einstellungen" aria-label="Zurück">${icon('chevL')}</button>
       <span class="ttl">Kurzansicht</span><span class="ib"></span>
     </header>
-    <p class="p">Welche Angaben unter Titel und Name stehen. Pro Buch lässt sich das in den Details mit dem Auge übersteuern.</p>
+    <p class="p">Welche Angaben unter Titel und Name stehen. Pro Buch lässt sich das mit dem Auge in der Kurzansicht übersteuern.</p>
     ${grp('Gelesen', 'gelesen')}${grp('Am Lesen', 'lesen')}${grp('Wunschliste', 'wunsch')}
-    <div class="k mt">Bei allen Büchern zusätzlich</div>
-    ${KURZ_EXTRA.map(([k, l]) => toggleRow(l, k, S.settings.kurz[k])).join('')}`;
+    ${free.length ? `<div class="k mt">Weitere Angaben</div>
+    <p class="small">Tippe auf eine Angabe und wähle, bei welchen Büchern sie erscheint.</p>
+    ${free.map(([k, l]) => `<button class="row" data-act="extraPick" data-k="${k}"><span>${l}</span>${icon('plus', 'sm')}</button>`).join('')}` : ''}`;
 };
 
 VIEWS.themes = () => {
@@ -643,6 +662,62 @@ VIEWS.themes = () => {
     <p class="p">Mit dem Stift benennst du ein Thema um. Es ändert sich dann bei allen Büchern, die es haben.</p>
     ${S.settings.themes.map(t => `<div class="row"><button class="lnk" data-act="renameTheme" data-v="${esc(t)}" aria-label="${esc(t)} umbenennen">${esc(t)}${count(t) ? ` · ${count(t)}` : ''} ${icon('pencil', 'xs')}</button><button class="ib" data-act="delTheme" data-v="${esc(t)}" aria-label="${esc(t)} entfernen">${icon('x', 'sm')}</button></div>`).join('')}
     <div class="chips mt"><button class="ch add" data-act="newTheme">+ Neues Thema</button></div>`;
+};
+
+/* ---------- Anleitung ---------- */
+
+// Beispiel für Zitate und Gedanken (frei erfunden, nur zur Ansicht)
+const DEMO_NOTES = [
+  { id: 'd1', type: 'zitat', text: 'Manche Bücher liest man nicht, man wohnt eine Weile in ihnen.', page: '12', date: '2026-11-03', replyTo: '' },
+  { id: 'd2', type: 'gedanke', text: 'Genau so ging es mir hier. Ich wollte gar nicht mehr ausziehen.', page: '', date: '2026-11-03', replyTo: 'd1' },
+  { id: 'd3', type: 'gedanke', text: 'Ab dieser Stelle kippt die Geschichte. Ich lese jetzt langsamer.', page: '47', date: '2026-11-05', replyTo: '' },
+  { id: 'd4', type: 'zitat', text: 'Ein Satz, den ich mir ohne Seitenzahl notiert habe.', page: '', date: '', replyTo: '' }
+];
+
+VIEWS.help = () => {
+  const sec = (t, body) => `<div class="sec">${t}</div><div class="help">${body}</div>`;
+  return `<header class="top">
+      <button class="ib" data-act="back" data-to="einstellungen" aria-label="Zurück">${icon('chevL')}</button>
+      <span class="ttl">Anleitung</span><span class="ib"></span>
+    </header>
+    ${sec('Das Wichtigste', `<p>Deine Bücher sind nur auf diesem iPhone gespeichert. Es gibt kein Konto und keine Synchronisation. Sichere darum ab und zu ein Backup (siehe unten).</p>
+      <p>Neue Versionen der App erscheinen von selbst. Schliesse die App und öffne sie wieder.</p>`)}
+    ${sec('Die Bibliothek', `<p>Oben stehen nur Symbole:</p>
+      <p>${icon('plus', 'xs')} Buch hinzufügen · ${icon('search', 'xs')} Suchen · ${icon('filter', 'xs')} Filter und Sortieren · ${icon('grid', 'xs')} Ansicht wechseln · ${icon('settings', 'xs')} Einstellungen</p>
+      <p>Die Ansicht wechselt bei jedem Tipp: Raster, Liste, Regal. Im Regal blätterst du mit dem Finger seitwärts.</p>
+      <p>Die Suche findet Titel, Namen, Verlag, Genre, Themen und Tags. Aktive Filter erscheinen als Blasen, mit × entfernst du sie wieder. Die Zahl am Filter-Symbol zeigt, wie viele aktiv sind.</p>`)}
+    ${sec('Ein Buch hinzufügen', `<p>Tippe auf ${icon('plus', 'xs')}. Die Kamera öffnet sich. Halte den Barcode auf der Rückseite in den Rahmen, oder tippe die ISBN ein.</p>
+      <p>Die App sucht Angaben und Cover bei Bibliotheken und Buchdiensten (DNB, swisscovery, Wikidata, Google Books, Open Library). Was sie gefunden hat, ist salbeigrün markiert, mit der Quelle daneben. Ein Tipp auf die Quelle öffnet sie im Browser, mit × verwirfst du eine Angabe.</p>
+      <p>Kein Cover gefunden? Tippe auf das Kamera-Symbol auf dem Cover und fotografiere es.</p>`)}
+    ${sec('Ein Buch ansehen', `<p>Ein Tipp auf ein Buch öffnet die Kurzansicht. Darunter stehen deine Zitate und Gedanken, einfach nach unten scrollen.</p>
+      <p>Aufs Cover tippen oder nach links wischen öffnet die Details. Nach rechts wischen führt zurück.</p>
+      <p>${icon('eye', 'xs')} in der Kurzansicht: wählen, welche Angaben dort stehen (nur für dieses Buch). ${icon('pencil', 'xs')} in den Details: bearbeiten.</p>`)}
+    ${sec('Zitate und Gedanken', `<p>Unter der Kurzansicht fügst du mit «+ Zitat» oder «+ Gedanke» etwas hinzu. Zitate stehen halbfett in «», Gedanken kursiv. Ein Gedanke kann auf ein Zitat antworten: Er steht dann eingerückt mit einem feinen Strich darunter. Sortiert wird nach Seitenzahl, Einträge ohne Seite kommen am Schluss.</p>
+      <p>Tipp: Tippe ins Textfeld und wähle «Text scannen», um eine Stelle direkt aus dem Buch zu übernehmen.</p>
+      <p class="small">So sieht das aus (Beispiel):</p>
+      <div class="demo">${notesHTML({ notes: DEMO_NOTES })}</div>`)}
+    ${sec('Bearbeiten', `<p>Leere Felder zeigen «–». Ein Datum tippst du einfach ein, z. B. 30.11.26. Die App schreibt es danach aus: 30. November 2026.</p>
+      <p>Unter «Angaben ergänzen» sucht die App fehlende Angaben zu diesem Buch. Vorhandenes bleibt, wie es ist.</p>`)}
+    ${sec('Themen und Tags', `<p>Themen beschreiben den Inhalt (z. B. Queer, Migration), Tags sind für Persönliches (z. B. Buchclub, Ferien). In den Einstellungen benennst du sie um oder löschst sie, die Änderung gilt für alle Bücher.</p>
+      <p>Die App erkennt Themen und Tags in den Schlagwörtern der Bibliotheken. Legst du ein neues an, schlägt sie dir die passenden Bücher vor.</p>`)}
+    ${sec('Kurzansicht einstellen', `<p>Einstellungen → Alle Felder. Oben stehen pro Status (Gelesen, Am Lesen, Wunschliste) die Standard-Angaben. Unter «Weitere Angaben» tippst du z. B. auf Genre und wählst, bei welchen Büchern es erscheint.</p>`)}
+    ${sec('Importieren und ergänzen', `<p>Einstellungen → Importieren: eine CSV-Datei aus Bookstats, Goodreads, StoryGraph oder Excel. Du siehst vorher, welche Spalte wohin kommt.</p>
+      <p>«Fehlende Angaben und Cover ergänzen» füllt bei allen Büchern leere Felder aus.</p>`)}
+    ${sec('Backup', `<p>Einstellungen → Backup sichern → «In Dateien sichern». Schicke die Datei ab und zu per AirDrop an deinen Mac, damit sie auch sicher ist, wenn das iPhone verloren geht.</p>
+      <p>«Backup laden» ersetzt die ganze Bibliothek auf diesem iPhone durch das Backup.</p>`)}
+    <div class="foot">Bibliothek · persönliche App, nur für dich</div>`;
+};
+
+VIEWS.tags = () => {
+  const count = t => S.books.filter(b => b.tags.includes(t)).length;
+  const tags = allTags();
+  return `<header class="top">
+      <button class="ib" data-act="back" data-to="einstellungen" aria-label="Zurück">${icon('chevL')}</button>
+      <span class="ttl">Tags</span><span class="ib"></span>
+    </header>
+    <p class="p">Tags sind für Persönliches, z. B. Buchclub oder Ferien. Mit dem Stift benennst du einen Tag um, er ändert sich dann bei allen Büchern.</p>
+    ${tags.map(t => `<div class="row"><button class="lnk" data-act="renameTag" data-v="${esc(t)}" aria-label="${esc(t)} umbenennen">${esc(t)}${count(t) ? ` · ${count(t)}` : ''} ${icon('pencil', 'xs')}</button><button class="ib" data-act="delTag" data-v="${esc(t)}" aria-label="${esc(t)} entfernen">${icon('x', 'sm')}</button></div>`).join('') || '<p class="p">Noch keine Tags.</p>'}
+    <div class="chips mt"><button class="ch add" data-act="newTag">+ Neuer Tag</button></div>`;
 };
 
 /* ---------- Statistik ---------- */
@@ -684,7 +759,7 @@ VIEWS.stats = () => {
     rated.length ? tile(num(rated.reduce((s, b) => s + b.rating, 0) / rated.length) + ' ★', '⌀ Bewertung') : '',
     days.length ? tile(num(Math.round(days.reduce((s, d) => s + d, 0) / days.length)), '⌀ Tage pro Buch') : '',
     tile(num(B.filter(b => b.translator || b.originalLanguage).length), 'Übersetzt'),
-    tile(num(B.filter(b => b.origin === 'ausgeliehen').length), 'Ausgeliehen'),
+    tile(num(B.filter(b => b.origin === 'ausgeliehen').length), 'Geliehen'),
     tile(num(B.filter(b => b.lentTo && !b.lentBack).length), 'Verliehen'),
     notes.length ? tile(num(notes.filter(n => n.type === 'zitat').length), 'Zitate') : '',
     notes.length ? tile(num(notes.filter(n => n.type === 'gedanke').length), 'Gedanken') : ''
@@ -802,13 +877,14 @@ function markCover(c) {
 }
 
 /** Bücher, zu deren gemerkten Schlagwörtern ein (neues) Thema passt – und anbieten, es zu ergänzen. */
-async function offerTheme(t) {
-  const hits = S.books.filter(b => !b.themes.includes(t) && b.keywords && b.keywords.length
-    && matchTerms(b.keywords, [t], S.settings.themeAlias).length);
+async function offerTheme(t, field = 'themes') {
+  const hits = S.books.filter(b => !b[field].includes(t) && b.keywords && b.keywords.length
+    && matchTerms(b.keywords, [t], field === 'themes' ? S.settings.themeAlias : {}).length);
   if (!hits.length) return;
   const names = hits.slice(0, 5).map(b => `«${b.title}»`).join(', ') + (hits.length > 5 ? ` und ${hits.length - 5} weitere` : '');
-  if (!confirm(`«${t}» passt laut Schlagwörtern zu ${hits.length} ${hits.length === 1 ? 'Buch' : 'Büchern'}: ${names}.\nThema dort ergänzen?`)) return;
-  for (const b of hits) { b.themes.push(t); await saveBook(b); }
+  const what = field === 'themes' ? 'Thema' : 'Tag';
+  if (!confirm(`«${t}» passt laut Schlagwörtern zu ${hits.length} ${hits.length === 1 ? 'Buch' : 'Büchern'}: ${names}.\n${what} dort ergänzen?`)) return;
+  for (const b of hits) { b[field].push(t); await saveBook(b); }
 }
 
 function enrichText() {
@@ -876,7 +952,7 @@ SHEETS.note = () => {
     ${isQ ? '<p class="small">Tipp: Ins Textfeld tippen, dann «Text scannen» wählen, um eine Stelle direkt aus dem Buch zu übernehmen.</p>' : ''}
     <div class="pair mt">
       <label class="fld"><span class="k">Seite</span><input data-sf="page" value="${esc(n.page)}" placeholder="–" inputmode="numeric"></label>
-      <label class="fld date"><span class="k">Datum</span><span class="v">${n.date ? fullDate(n.date) : '–'}</span><input type="date" data-sf="date" value="${esc(n.date)}" aria-label="Datum"></label>
+      <label class="fld"><span class="k">Datum</span>${dateInput('data-sdate="date"', n.date, 'Datum')}</label>
     </div>
     ${!isQ && quotes.length ? `<div class="k">Antwort auf</div><div class="chips">${quotes.map(q => `<button class="ch${n.replyTo === q.id ? ' on' : ''}" data-act="noteReply" data-id="${q.id}">«${esc(short(q.text))}»</button>`).join('')}</div>` : ''}
     ${isQ && !S.sheet.isNew ? '<div class="chips"><button class="ch add" data-act="noteAnswer">+ Gedanke dazu</button></div>' : ''}
@@ -890,11 +966,24 @@ SHEETS.eye = () => {
       <span class="ib"></span><span class="ttl">Kurzansicht</span>
       <button class="txtbtn b" data-act="closeSheet">Fertig</button>
     </div>
-    <p class="p">Gilt nur für dieses Buch.</p>
+    <p class="p note-i">Gilt nur für dieses Buch.</p>
     ${rel.map(([k, l]) => toggleRow(l, k, showField(b, k), 'eyeToggle')).join('')}
     <div class="k mt">Zusätzlich</div>
     ${KURZ_EXTRA.map(([k, l]) => toggleRow(l, k, showField(b, k), 'eyeToggle')).join('')}
     ${Object.keys(b.show || {}).length ? '<div class="chips mt"><button class="ch" data-act="eyeReset">Wie in den Einstellungen</button></div>' : ''}`;
+};
+
+// Weitere Angabe: bei welchen Büchern sie in der Kurzansicht erscheint
+SHEETS.extra = () => {
+  const k = S.sheet.k, label = KURZ_EXTRA.find(x => x[0] === k)[1], sel = extraStatuses(k);
+  const all = STATUS_KEYS.every(s => sel.includes(s));
+  return `<div class="top">
+      <span class="ib"></span><span class="ttl">${label}</span>
+      <button class="txtbtn b" data-act="closeSheet">Fertig</button>
+    </div>
+    <p class="p note-i">In der Kurzansicht zeigen bei:</p>
+    <div class="chips">${STATUS.map(([s, l]) => `<button class="ch${sel.includes(s) ? ' on' : ''}" data-act="extraSet" data-st="${s}">${l}</button>`).join('')}
+      <button class="ch${all ? ' on' : ''}" data-act="extraSet" data-st="alle">Alle</button></div>`;
 };
 
 SHEETS.backup = () => {
@@ -1087,9 +1176,30 @@ const ACT = {
     if (S.route.name === 'themes') await offerTheme(t);
     rerender();
   },
-  newTag: () => {
+  newTag: async () => {
     const t = (prompt('Neuer Tag') || '').trim();
-    if (t && !S.draft.tags.includes(t)) S.draft.tags.push(t);
+    if (!t) return;
+    if (!S.settings.tags.includes(t)) { S.settings.tags.push(t); await saveSettings(); }
+    if (S.draft && S.route.name === 'edit' && !S.draft.tags.includes(t)) S.draft.tags.push(t);
+    if (S.route.name === 'tags') await offerTheme(t, 'tags');
+    rerender();
+  },
+  renameTag: async el => {
+    const old = el.dataset.v, t = (prompt('Tag umbenennen', old) || '').trim();
+    if (!t || t === old) return;
+    S.settings.tags = [...new Set(S.settings.tags.map(x => (x === old ? t : x)))];
+    if (!S.settings.tags.includes(t)) S.settings.tags.push(t);
+    await saveSettings();
+    for (const b of S.books) if (b.tags.includes(old)) { b.tags = [...new Set(b.tags.map(x => (x === old ? t : x)))]; await saveBook(b); }
+    await offerTheme(t, 'tags');
+    rerender();
+  },
+  delTag: async el => {
+    const t = el.dataset.v, n = S.books.filter(b => b.tags.includes(t)).length;
+    if (!confirm(n ? `«${t}» entfernen? Der Tag wird auch bei ${n} ${n === 1 ? 'Buch' : 'Büchern'} entfernt.` : `«${t}» entfernen?`)) return;
+    S.settings.tags = S.settings.tags.filter(x => x !== t);
+    await saveSettings();
+    for (const b of S.books) if (b.tags.includes(t)) { b.tags = b.tags.filter(x => x !== t); await saveBook(b); }
     rerender();
   },
   scan: () => openScanner(),
@@ -1179,7 +1289,7 @@ const ACT = {
   eyeToggle: async el => {
     const b = book(S.sheet.id), k = el.dataset.k;
     b.show = { ...(b.show || {}), [k]: !showField(b, k) };
-    if (b.show[k] === S.settings.kurz[k]) delete b.show[k];
+    if (b.show[k] === (isExtra(k) ? extraStatuses(k).includes(b.status) : S.settings.kurz[k])) delete b.show[k];
     await saveBook(b);
     rerender();
     drawSheet();
@@ -1189,6 +1299,23 @@ const ACT = {
   // Einstellungen
   set: async el => { S.settings[el.dataset.f] = el.dataset.v; await saveSettings(); rerender(); },
   kurzToggle: async el => { const k = el.dataset.k; S.settings.kurz[k] = !S.settings.kurz[k]; await saveSettings(); rerender(); },
+  extraPick: el => { S.sheet = { kind: 'extra', k: el.dataset.k }; drawSheet(); },
+  extraSet: async el => {
+    const k = S.sheet.k, st = el.dataset.st, sel = extraStatuses(k);
+    let next;
+    if (st === 'alle') next = STATUS_KEYS.every(s => sel.includes(s)) ? [] : [...STATUS_KEYS];
+    else next = sel.includes(st) ? sel.filter(s => s !== st) : STATUS_KEYS.filter(s => s === st || sel.includes(s));
+    if (next.length) S.settings.kurzExtra[k] = next; else delete S.settings.kurzExtra[k];
+    await saveSettings();
+    rerender();
+    drawSheet();
+  },
+  extraOff: async el => {
+    const k = el.dataset.k, next = extraStatuses(k).filter(s => s !== el.dataset.st);
+    if (next.length) S.settings.kurzExtra[k] = next; else delete S.settings.kurzExtra[k];
+    await saveSettings();
+    rerender();
+  },
   renameTheme: async el => {
     const old = el.dataset.v, t = (prompt('Thema umbenennen', old) || '').trim();
     if (!t || t === old) return;
@@ -1329,6 +1456,31 @@ function onField(e) {
   }
 }
 document.addEventListener('input', onField);
+
+// Datumsfelder: beim Antippen kurz (30.11.26), beim Verlassen ausgeschrieben (30. November 2026)
+function dateTarget(el) {
+  if (el.dataset.date && S.draft) return { get: () => getPath(S.draft, el.dataset.date), set: v => setPath(S.draft, el.dataset.date, v) };
+  if (el.dataset.sdate && S.sheet && S.sheet.note) return { get: () => S.sheet.note[el.dataset.sdate], set: v => { S.sheet.note[el.dataset.sdate] = v; } };
+  return null;
+}
+document.addEventListener('focusin', e => {
+  const el = e.target;
+  if (!el.classList || !el.classList.contains('din')) return;
+  const t = dateTarget(el);
+  if (t) el.value = shortDate(t.get());
+});
+document.addEventListener('focusout', e => {
+  const el = e.target;
+  if (!el.classList || !el.classList.contains('din')) return;
+  const t = dateTarget(el);
+  if (!t) return;
+  const v = parseDateInput(el.value);
+  if (v !== null) t.set(v);
+  el.value = t.get() ? fullDate(t.get()) : '';   // Unlesbares wird verworfen, das alte Datum bleibt
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('din')) e.target.blur();
+});
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset.change && el.files && el.files[0]) {
@@ -1356,7 +1508,7 @@ document.addEventListener('touchend', e => {
   if (r.name === 'kurz') { if (dx < 0) go(`buch/${r.id}/details`); else back(''); }
   else if (r.name === 'details' && dx > 0) back(`buch/${r.id}`);
   else if (['settings', 'import'].includes(r.name) && dx > 0) back('');
-  else if (['fields', 'themes', 'stats'].includes(r.name) && dx > 0) back('einstellungen');
+  else if (['fields', 'themes', 'tags', 'stats', 'help'].includes(r.name) && dx > 0) back('einstellungen');
   else if (r.name === 'filter' && dx > 0) back('');
   else if (r.name === 'filterMore' && dx > 0) back('filter');
 }, { passive: true });
@@ -1371,8 +1523,15 @@ async function load() {
     ...structuredClone(DEFAULTS), ...saved,
     kurz: { ...DEFAULTS.kurz, ...(saved.kurz || {}) },
     sort: { ...DEFAULTS.sort, ...(saved.sort || {}) },
-    themeAlias: { ...(saved.themeAlias || {}) }
+    themeAlias: { ...(saved.themeAlias || {}) },
+    tags: [...(saved.tags || [])],
+    kurzExtra: { ...(saved.kurzExtra || {}) }
   };
+  // Frühere Einstellung «bei allen Büchern zusätzlich» übernehmen
+  for (const [k] of KURZ_EXTRA) {
+    if (S.settings.kurz[k] === true && !S.settings.kurzExtra[k]) S.settings.kurzExtra[k] = [...STATUS_KEYS];
+    delete S.settings.kurz[k];
+  }
   applyLook();
   S.books = (await db.allBooks()).map(normalize);
   for (const u of S.urls.values()) URL.revokeObjectURL(u);
