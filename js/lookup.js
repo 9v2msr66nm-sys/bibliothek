@@ -1,4 +1,4 @@
-// Buchdaten über die ISBN: Deutsche Nationalbibliothek, Google Books, Open Library.
+// Buchdaten über die ISBN, in dieser Reihenfolge: Deutsche Nationalbibliothek, swisscovery, Wikidata, Google Books, Open Library.
 // Cover: Amazon-Bildadresse, Open Library, Google Books.
 const TIMEOUT = 9000;
 
@@ -42,7 +42,7 @@ const LANG = {
   ara: 'Arabisch', ar: 'Arabisch', heb: 'Hebräisch', he: 'Hebräisch'
 };
 const flip = n => { const m = /^([^,]+),\s*(.+)$/.exec((n || '').trim()); return m ? `${m[2]} ${m[1]}` : (n || '').trim(); };
-const tidy = s => (s || '').replace(/[\u0098\u009C¬]/g, '').replace(/\s*[/:;,=]\s*$/, '').trim();
+const tidy = s => (s || '').replace(/[\u0098\u009C¬]|<<|>>/g, '').replace(/\s*[/:;,=]\s*$/, '').trim();
 const year = s => ((s || '').match(/\d{4}/) || [''])[0];
 
 const GENRES = [
@@ -60,9 +60,24 @@ export function mapGenre(text) {
 }
 
 /* ---------- Quellen ---------- */
+
+// 1. Deutsche Nationalbibliothek
 async function fromDNB(isbn) {
   const q = encodeURIComponent('num=' + isbn);
-  const xml = await getText(`https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=${q}&recordSchema=MARC21-xml&maximumRecords=1`);
+  const out = parseMarc(await getText(`https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=${q}&recordSchema=MARC21-xml&maximumRecords=1`));
+  if (out) out.link = out.id ? `https://d-nb.info/${out.id}` : `https://portal.dnb.de/opac.htm?method=simpleSearch&query=${isbn}`;
+  return out;
+}
+
+// 2. swisscovery: Schweizer National- und Hochschulbibliotheken
+async function fromSwisscovery(isbn) {
+  const out = parseMarc(await getText(`https://swisscovery.slsp.ch/view/sru/41SLSP_NETWORK?version=1.2&operation=searchRetrieve&recordSchema=marcxml&maximumRecords=1&query=alma.isbn=${isbn}`));
+  if (out) out.link = `https://swisscovery.slsp.ch/discovery/search?query=any,contains,${isbn}&vid=41SLSP_NETWORK:VU1_UNION`;
+  return out;
+}
+
+/** Liest einen Katalogeintrag im Bibliotheksformat MARC 21 (DNB, swisscovery). */
+function parseMarc(xml) {
   if (!xml) return null;
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   const fields = [...doc.getElementsByTagNameNS('*', 'datafield')].map(df => ({
@@ -70,20 +85,19 @@ async function fromDNB(isbn) {
     sub: [...df.getElementsByTagNameNS('*', 'subfield')].map(s => [s.getAttribute('code'), s.textContent.trim()])
   }));
   if (!fields.length) return null;
-  // Katalogeintrag zum Öffnen im Browser (DNB-Nummer aus Feld 001)
-  const idn = [...doc.getElementsByTagNameNS('*', 'controlfield')].find(c => c.getAttribute('tag') === '001');
-  const link = idn ? `https://d-nb.info/${idn.textContent.trim()}` : `https://portal.dnb.de/opac.htm?method=simpleSearch&query=${isbn}`;
+  const id = ([...doc.getElementsByTagNameNS('*', 'controlfield')].find(c => c.getAttribute('tag') === '001') || {}).textContent;
   const all = tag => fields.filter(f => f.tag === tag);
   const sf = (f, c) => (f && f.sub.find(s => s[0] === c) || [])[1] || '';
   const first = (tag, c) => sf(all(tag)[0], c);
   const roles = f => f.sub.filter(s => s[0] === '4').map(s => s[1]);
   const persons = [...all('100'), ...all('700')];
   const names = role => [...new Set(persons
-    .filter(f => roles(f).includes(role) || (role === 'aut' && f.tag === '100' && !roles(f).length))
+    .filter(f => roles(f).includes(role)
+      || (role === 'aut' && (roles(f).includes('cre') || (f.tag === '100' && !roles(f).length))))
     .map(f => flip(tidy(sf(f, 'a')))))].join(', ');
 
   const out = {
-    link,
+    id: (id || '').trim(),
     title: tidy(first('245', 'a')),
     subtitle: tidy(first('245', 'b')),
     author: names('aut'),
@@ -114,7 +128,7 @@ async function fromDNB(isbn) {
 
   // Genre: zuerst «Roman» usw. als Untertitel, dann Gattung (655), dann Belletristik/Sachbuch (082)
   const g655 = all('655').map(f => sf(f, 'a')).join(' ; ');
-  const ddc = all('082').flatMap(f => f.sub.filter(s => s[0] === 'a').map(s => s[1]));
+  const ddc = [...all('082'), ...all('084')].flatMap(f => f.sub.filter(s => s[0] === 'a').map(s => s[1]));
   let genre = '';
   if (/^(roman|erzählungen?|novelle|gedichte|essays?)$/i.test(out.subtitle)) {
     genre = mapGenre(out.subtitle) || 'Erzählung';
@@ -137,6 +151,40 @@ async function fromDNB(isbn) {
   return out.title ? out : null;
 }
 
+// 3. Wikidata: Werk über Titel (deutsch oder Originaltitel) und Nachname suchen
+const LANG2 = Object.fromEntries(Object.entries(LANG).filter(([k]) => k.length === 2).map(([k, v]) => [v, k]));
+async function fromWikidata(title, author, origTitle, origLang) {
+  const last = (author || '').split(',')[0].trim().split(/\s+/).pop() || '';
+  if (!title || last.length < 2) return null;
+  const lit = (s, l) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"@${l}`;
+  const vals = [lit(title, 'de')];
+  if (origTitle && LANG2[origLang]) vals.push(lit(origTitle, LANG2[origLang]));
+  const q = `SELECT ?work ?origTitle ?langLabel ?genreLabel ?subjectLabel WHERE {
+    VALUES ?l { ${vals.join(' ')} }
+    ?work rdfs:label ?l; wdt:P50 ?a. ?a rdfs:label ?al.
+    FILTER(CONTAINS(LCASE(STR(?al)), "${last.toLowerCase().replace(/["\\]/g, '')}"))
+    OPTIONAL { ?work wdt:P1476 ?origTitle } OPTIONAL { ?work wdt:P407 ?lang }
+    OPTIONAL { ?work wdt:P136 ?genre } OPTIONAL { ?work wdt:P921 ?subject }
+    SERVICE wikibase:label { bd:serviceParam wikibase:language "de,en". }
+  } LIMIT 30`;
+  const j = await getJSON('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q));
+  const rows = j && j.results && j.results.bindings;
+  if (!rows || !rows.length) return null;
+  const v = (r, k) => (r[k] && r[k].value) || '';
+  const work = v(rows[0], 'work');
+  const mine = rows.filter(r => v(r, 'work') === work);
+  const genres = [...new Set(mine.map(r => v(r, 'genreLabel')).filter(Boolean))];
+  const subjects = [...new Set(mine.map(r => v(r, 'subjectLabel')).filter(Boolean))];
+  return {
+    link: work.replace('http://', 'https://'),
+    originalLanguage: v(mine[0], 'langLabel'),
+    originalTitle: v(mine[0], 'origTitle'),
+    genre: mapGenre(genres.join(' ')),
+    keywords: [...genres, ...subjects]
+  };
+}
+
+// 4. Google Books
 async function fromGoogle(isbn) {
   const j = await getJSON(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`);
   const v = j && j.items && j.items[0] && j.items[0].volumeInfo;
@@ -155,6 +203,7 @@ async function fromGoogle(isbn) {
   };
 }
 
+// 5. Open Library
 async function fromOpenLibrary(isbn) {
   const j = await getJSON(`https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&format=json&jscmd=data`);
   const v = j && j['ISBN:' + isbn];
@@ -174,10 +223,15 @@ export const KEYS = ['title', 'subtitle', 'author', 'translator', 'editor', 'nar
 
 /** Sucht in allen drei Quellen und führt die Angaben zusammen (DNB zuerst). */
 export async function lookupISBN(isbn) {
-  const [dnb, gb, ol] = await Promise.all([fromDNB(isbn), fromGoogle(isbn), fromOpenLibrary(isbn)]);
-  const srcs = [dnb, gb, ol].filter(Boolean);
-  if (!srcs.length) return null;
-  const named = [[dnb, 'DNB'], [gb, 'Google Books'], [ol, 'Open Library']].filter(x => x[0]);
+  const [dnb, sc, gb, ol] = await Promise.all([fromDNB(isbn), fromSwisscovery(isbn), fromGoogle(isbn), fromOpenLibrary(isbn)]);
+  const found = [dnb, sc, gb, ol].filter(Boolean);
+  if (!found.length) return null;
+  // Wikidata braucht Titel und Name, darum erst danach
+  const pick = k => (found.find(s => s[k]) || {})[k] || '';
+  const wd = await fromWikidata(pick('title'), pick('author'), pick('originalTitle'), pick('originalLanguage')).catch(() => null);
+  if (wd && wd.originalLanguage && wd.originalLanguage === pick('language')) { wd.originalLanguage = ''; wd.originalTitle = ''; }
+  // Reihenfolge: offiziell und hochwertig zuerst
+  const named = [[dnb, 'DNB'], [sc, 'swisscovery'], [wd, 'Wikidata'], [gb, 'Google Books'], [ol, 'Open Library']].filter(x => x[0]);
   const data = {}, src = {};
   for (const k of KEYS) {
     const hit = named.find(([s]) => s[k]);
