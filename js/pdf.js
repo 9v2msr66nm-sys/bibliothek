@@ -123,26 +123,36 @@ export async function bookPdf(b, coverBlob, formatLabel) {
     doc.setTextColor(0, 0, 0);
   }
 
-  // Titel, Untertitel, Name, Status und Bewertung rechts vom Cover
+  // Titel, Untertitel, Name, Status und Bewertung rechts vom Cover, unten bündig mit der Coverkante
   const rx = M + cw + 10, rw = W - M - rx;
-  let ry = y + pt(16);
-  const tl = wrap(b.title, rw, 'bold', 16); doc.text(tl, rx, ry); ry += tl.length * lh(16);
-  if (b.subtitle) { const sl = wrap(b.subtitle, rw, 'normal', 10); doc.text(sl, rx, ry); ry += sl.length * lh(10); }
-  if (b.author) { ry += 1; const al = wrap(b.author, rw, 'normal', 11); doc.text(al, rx, ry); ry += al.length * lh(11); }
-  ry += 7;
-  let sx = rx;
-  for (const [k, v] of statusInfo(b)) {
-    label(k, sx, ry);
-    const vl = wrap(v, 60, 'normal', 9.5);
-    doc.text(vl, sx, ry + 4.2);
-    sx += Math.max(40, doc.getTextWidth(vl[0] || '') + 10);
+  const tl = wrap(b.title, rw, 'bold', 16);
+  const sl = b.subtitle ? wrap(b.subtitle, rw, 'normal', 10) : [];
+  const al = b.author ? wrap(b.author, rw, 'normal', 11) : [];
+  const st = statusInfo(b).map(([k, v]) => [k, wrap(v, 60, 'normal', 9.5)]);
+  const stH = st.length || b.rating ? 4.2 + Math.max(1, ...st.map(s => s[1].length)) * lh(9.5) : 0;
+  const blockH = tl.length * lh(16) + sl.length * lh(10) + (al.length ? 1 + al.length * lh(11) : 0) + (stH ? 7 + stH : 0);
+  let ry = Math.max(y, y + ch - blockH) + pt(16) * 0.8;
+  font('bold', 16); doc.text(tl, rx, ry); ry += tl.length * lh(16);
+  if (sl.length) { font('normal', 10); doc.text(sl, rx, ry); ry += sl.length * lh(10); }
+  if (al.length) { ry += 1; font('normal', 11); doc.text(al, rx, ry); ry += al.length * lh(11); }
+  if (stH) {
+    ry += 7 - pt(9.5);
+    let sx = rx;
+    for (const [k, vl] of st) {
+      label(k, sx, ry);
+      font('normal', 9.5);
+      doc.text(vl, sx, ry + 4.2);
+      sx += Math.max(40, doc.getTextWidth(vl[0] || '') + 10);
+    }
+    if (b.rating) {
+      label('Bewertung', sx, ry);
+      doc.setLineWidth(0.25);
+      for (let i = 0; i < b.rating; i++) star(doc, sx + 1.8 + i * 4.4, ry + 3.1, 1.8);
+    }
+    ry += stH;
   }
-  if (b.rating) {
-    label('Bewertung', sx, ry);
-    doc.setLineWidth(0.25);
-    for (let i = 0; i < b.rating; i++) star(doc, sx + 1.8 + i * 4.4, ry + 3.1, 1.8);
-  }
-  y = Math.max(y + ch, ry + 10) + 12;
+  // Abstand zwischen Cover mit Titelblock und den Angaben
+  y = Math.max(y + ch, ry) + 18;
 
   // Angaben in drei Spalten
   const cols = 3, gap = 8, colW = (W - 2 * M - (cols - 1) * gap) / cols;
@@ -160,12 +170,13 @@ export async function bookPdf(b, coverBlob, formatLabel) {
     y += h;
   }
 
-  // Zitate und Gedanken
+  // Zitate und Gedanken: immer auf einer neuen Seite, Überschrift in kleinen Grossbuchstaben
   const blocks = orderNotes(b);
   if (blocks.length) {
-    y += 6;
-    ensure(20);
-    font('bold', 11); doc.text('Zitate und Gedanken', M, y); y += 9;
+    doc.addPage();
+    y = M;
+    label('Zitate und Gedanken', M, y);
+    y += 10;
     const tw = W - 2 * M;
     for (const { n, replies } of blocks) {
       const isQ = n.type === 'zitat';

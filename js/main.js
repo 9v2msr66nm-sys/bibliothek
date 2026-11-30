@@ -205,17 +205,25 @@ function libList() {
     `<a class="it" href="#/buch/${b.id}" data-nav><b>${esc(b.title)}</b>${b.author ? `<span>${esc(b.author)}</span>` : ''}</a>`).join('')}</div>`;
 }
 
-/** Hinweis oben in der Bibliothek, wenn das letzte Backup mehr als 7 Tage zurückliegt (abschaltbar) */
-function backupReminder() {
+/**
+ * Backup-Erinnerung: Liegt das letzte Backup mehr als 7 Tage zurück, öffnet sich in der App ein Fenster
+ * (beim Öffnen der App oder beim Zurückwechseln). Keine Benachrichtigung ausserhalb der App. Abschaltbar.
+ * Ergebnis: Tage seit dem letzten Backup, null (noch nie) oder false (nicht fällig).
+ */
+function reminderDue() {
   const s = S.settings, now = Date.now();
-  if (!s.backupReminder || !S.books.length) return '';
-  if (s.remindAfter && now < Date.parse(s.remindAfter)) return '';
+  if (!s.backupReminder || !S.books.length) return false;
+  if (s.remindAfter && now < Date.parse(s.remindAfter)) return false;
   const last = s.lastBackup ? Date.parse(s.lastBackup) : 0;
   const days = last ? Math.floor((now - last) / 864e5) : null;
-  if (days !== null && days < 7) return '';
-  return `<div class="remind"><span>${days === null ? 'Noch kein Backup gesichert.' : `Letztes Backup vor ${days} Tagen.`}</span>
-    <button class="lnk" data-act="backupSave">Jetzt sichern</button>
-    <button class="ib" data-act="remindLater" aria-label="Morgen wieder erinnern">${icon('x', 'sm')}</button></div>`;
+  return days !== null && days < 7 ? false : days;
+}
+function maybeRemind() {
+  if (S.sheet || document.querySelector('.scan') || S.route.name === 'edit') return;
+  const days = reminderDue();
+  if (days === false) return;
+  S.sheet = { kind: 'remind', days };
+  drawSheet();
 }
 
 VIEWS.lib = () => {
@@ -232,7 +240,6 @@ VIEWS.lib = () => {
   if (S.searchOpen) {
     h += `<div class="srch"><input id="q" type="search" placeholder="Titel, Name, Genre, Thema …" value="${esc(S.search)}" autocomplete="off" enterkeyhint="search"><button class="txtbtn" data-act="closeSearch">Abbrechen</button></div>`;
   }
-  h += backupReminder();
   if (nf && S.books.length) {
     h += `<div class="bubs">${bub.map((x, i) => `<button class="bub" data-act="fRemove" data-i="${i}" aria-label="Filter ${esc(x.label)} entfernen">${esc(x.label)} ${icon('x', 'xs')}</button>`).join('')}</div>`;
   }
@@ -1214,6 +1221,14 @@ SHEETS.pdf = () => {
     <p class="small hint">«Sichern oder senden» öffnet das Teilen-Menü: «In Dateien sichern», Mail, Nachrichten oder eine andere App.</p>`;
 };
 
+SHEETS.remind = () => {
+  const d = S.sheet.days;
+  return `<div class="top"><span class="ib"></span><span class="ttl">Backup</span><span class="ib"></span></div>
+    <p class="p">${d === null ? 'Du hast noch kein Backup gesichert.' : `Dein letztes Backup ist ${d} Tage alt.`} Deine Bücher sind nur auf diesem iPhone gespeichert.</p>
+    <div class="chips"><button class="btn pri" data-act="backupSave">Jetzt sichern</button><button class="btn" data-act="remindLater">Später</button></div>
+    <p class="small hint">Die Erinnerung kannst du in den Einstellungen ausschalten.</p>`;
+};
+
 SHEETS.backup = () => {
   const s = S.sheet;
   const top = `<div class="top"><span class="ib"></span><span class="ttl">Backup</span><button class="txtbtn b" data-act="closeSheet">Fertig</button></div>`;
@@ -1759,7 +1774,7 @@ const ACT = {
   },
   pdfShare: () => shareFile(S.sheet.file),
   remToggle: async () => { S.settings.backupReminder = !S.settings.backupReminder; await saveSettings(); rerender(); },
-  remindLater: async () => { S.settings.remindAfter = new Date(Date.now() + 864e5).toISOString(); await saveSettings(); rerender(); },
+  remindLater: async () => { S.settings.remindAfter = new Date(Date.now() + 864e5).toISOString(); await saveSettings(); closeSheet(); },
   backupShare: async () => {
     const f = S.sheet.file;
     let ok = true;
@@ -1947,4 +1962,6 @@ async function load() {
   const local = location.protocol === 'file:' || ['localhost', '127.0.0.1'].includes(location.hostname);
   if ('serviceWorker' in navigator && !local) navigator.serviceWorker.register('sw.js').catch(() => {});
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  setTimeout(maybeRemind, 800);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(maybeRemind, 500); });
 })();
