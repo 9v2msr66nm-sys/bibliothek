@@ -77,9 +77,10 @@ async function fromSwisscovery(isbn) {
 }
 
 /** Liest einen Katalogeintrag im Bibliotheksformat MARC 21 (DNB, swisscovery). */
-function parseMarc(xml) {
-  if (!xml) return null;
-  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+function parseMarc(src) {
+  if (!src) return null;
+  // Ganzes Antwort-XML (Text) oder ein einzelner Datensatz (Element) aus einer Liste
+  const doc = typeof src === 'string' ? new DOMParser().parseFromString(src, 'application/xml') : src;
   const fields = [...doc.getElementsByTagNameNS('*', 'datafield')].map(df => ({
     tag: df.getAttribute('tag'),
     sub: [...df.getElementsByTagNameNS('*', 'subfield')].map(s => [s.getAttribute('code'), s.textContent.normalize('NFC').trim()])
@@ -110,6 +111,8 @@ function parseMarc(xml) {
   out.year = year(sf(pub, 'c'));
   // «286, 13 Seiten» → 286 (erste Zahl = Haupttext)
   const extent = first('300', 'a');
+  out.extent = extent;
+  out.isbn = all('020').map(f => normISBN(sf(f, 'a'))).find(validISBN) || '';
   out.pages = /Seiten|S\.|pages|p\./.test(extent) ? ((extent.match(/\d+/) || [''])[0]) : '';
   out.language = LANG[first('041', 'a')] || '';
   // Nur Reihen einer Person (Feld 800, z. B. «Kopenhagen-Trilogie»), keine Verlagsreihen wie «edition suhrkamp»
@@ -154,6 +157,45 @@ function parseMarc(xml) {
     .map(v => v.trim()).filter(useful))];
   out.keywords = [...out.kwLib, ...out.kwPub];
   return out.title ? out : null;
+}
+
+/* ---------- Weitere Bücher einer Person (DNB) ---------- */
+
+/** Schlüssel, um Ausgaben desselben Titels zusammenzufassen: «Empusion. Eine …» und «Empusion» → «empusion» */
+export const titleKey = t => (t || '').normalize('NFC').toLowerCase().split(/\s*[.:]\s/)[0].replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * Deutschsprachige gedruckte Bücher, bei denen «name» Autor:in ist, je Titel einmal.
+ * Jahr = erste deutsche Ausgabe, ISBN = neueste Ausgabe (für Cover und Angaben).
+ */
+export async function booksByAuthor(name) {
+  const q = encodeURIComponent(`per="${name.replace(/"/g, '')}"`);
+  const xml = await getText(`https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=${q}&recordSchema=MARC21-xml&maximumRecords=100`);
+  if (!xml) return null;
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const last = name.normalize('NFC').toLowerCase().split(/\s+/).pop();
+  const byKey = new Map();
+  for (const rec of doc.getElementsByTagNameNS('*', 'recordData')) {
+    const r = parseMarc(rec);
+    if (!r || !r.title) continue;
+    if (!r.author.normalize('NFC').toLowerCase().includes(last)) continue;          // nur als Autor:in
+    if (!/Deutsch/.test(r.language)) continue;                                         // nur deutsche Ausgaben
+    if (/CD|DVD|MP3|Audio|Online|Datei|Hörbuch/i.test(r.extent + ' ' + r.title)) continue; // keine Hörbücher, E-Books
+    r.title = r.title.split(/\s*[.:]\s/)[0];
+    const k = titleKey(r.title);
+    const prev = byKey.get(k);
+    if (!prev) { byKey.set(k, { ...r, firstYear: r.year }); continue; }
+    if (r.year && (!prev.firstYear || r.year < prev.firstYear)) prev.firstYear = r.year;
+    if (r.isbn && (!prev.isbn || r.year > prev.year)) Object.assign(prev, { ...r, firstYear: prev.firstYear });
+  }
+  return [...byKey.values()].map(r => ({ ...r, year: r.firstYear || r.year }))
+    .sort((a, b) => (a.year || '9999').localeCompare(b.year || '9999'));
+}
+
+/** Cover-Adresse für eine ISBN ohne vorherige Suche (Amazon-Bildadresse) */
+export function quickCoverUrl(isbn) {
+  const i10 = isbn10(isbn);
+  return i10 ? `https://images-na.ssl-images-amazon.com/images/P/${i10}.01.LZZZZZZZ.jpg` : '';
 }
 
 // 3. Wikidata: Werk über Titel (deutsch oder Originaltitel) und Nachname suchen

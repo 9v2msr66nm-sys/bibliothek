@@ -1,7 +1,8 @@
 import { db } from './db.js';
 import { icon, stars } from './icons.js';
 import { esc, monthYear, fullDate, dateRange, todayISO, uid, pastel, cmp, emptyBook, normalize, shortDate, parseDateInput } from './util.js';
-import { lookupISBN, findCover, normISBN, validISBN, matchTerms, explainTerms, coverSource, KEYS as LOOKUP_KEYS } from './lookup.js';
+import { lookupISBN, findCover, normISBN, validISBN, matchTerms, explainTerms, coverSource, KEYS as LOOKUP_KEYS,
+  booksByAuthor, titleKey, quickCoverUrl } from './lookup.js';
 import { readFileText, parseCSV, FIELDS, autoMap, buildBooks, repeatedDate, dupKey } from './import.js';
 import { makeBackup, readBackup, restoreBackup } from './backup.js';
 import { createScanner } from './scan.js';
@@ -66,7 +67,7 @@ const hasCover = b => !!coverSrc(b);
 function coverHTML(b, src = coverSrc(b)) {
   const label = b.title
     ? `<span class="cvl"><b>${esc(b.title)}</b>${b.author ? `<i>${esc(b.author)}</i>` : ''}</span>` : '';
-  return `<span class="cv" style="background:${pastel(b)}">${label}${src ? `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span>`;
+  return `<span class="cv" style="background:${pastel(b)}">${label}${src ? `<img src="${esc(src)}" alt="" loading="lazy" onload="if(this.naturalWidth<10)this.remove()" onerror="this.remove()">` : ''}</span>`;
 }
 function setCoverBlob(id, blob) {
   if (S.urls.has(id)) URL.revokeObjectURL(S.urls.get(id));
@@ -119,6 +120,7 @@ function parseRoute() {
   if (p === 'einstellungen/statistik') return { name: 'stats', p };
   if (p === 'einstellungen/tags') return { name: 'tags', p };
   if (p === 'einstellungen/ergaenzen') return { name: 'enrich', p };
+  if ((m = /^autor\/(.+)$/.exec(p))) return { name: 'author', who: decodeURIComponent(m[1]), p };
   if (p === 'einstellungen/anleitung') return { name: 'help', p };
   if (p === 'import') return { name: 'import', p };
   if (p === 'filter') return { name: 'filter', p };
@@ -156,6 +158,11 @@ function back(target) {
   S.anim = 'back';
   if (S.stack.length && S.stack[S.stack.length - 1] === target) { S.stack.pop(); history.back(); }
   else { S.stack = []; location.replace('#/' + target); }
+}
+/** Zurück zur vorherigen Seite, egal welche (z. B. Buch → Seite der Autorin); sonst zur Bibliothek. */
+function backPrev() {
+  if (S.stack.length) back(S.stack[S.stack.length - 1]);
+  else back('');
 }
 window.addEventListener('hashchange', render);
 
@@ -379,12 +386,12 @@ VIEWS.kurz = r => {
   if (!b) return null;
   return `<section class="hero">
     <header class="top">
-      <button class="ib" data-act="back" data-to="" aria-label="Zurück">${icon('chevL')}</button>
+      <button class="ib" data-act="backPrev" aria-label="Zurück">${icon('chevL')}</button>
       <button class="ib" data-act="eye" aria-label="Angaben der Kurzansicht wählen">${icon('eye')}</button>
     </header>
     <button class="cvw" data-act="go" data-to="buch/${b.id}/details" aria-label="Details">${coverHTML(b)}</button>
     <div class="btitle">${esc(b.title)}</div>
-    ${b.author ? `<div class="bname">${esc(b.author)}</div>` : ''}
+    ${b.author ? `<div class="bname">${authorLinks(b.author)}</div>` : ''}
     <div class="bx">${angaben(b).map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${v}</div></div>`).join('')}</div>
     <button class="ib more" data-act="toNotes" aria-label="Zu Zitaten und Gedanken">${icon('chevD')}</button>
   </section>
@@ -411,7 +418,7 @@ VIEWS.details = r => {
   const rows = [];
   const one = (k, v) => { if (v) rows.push([[k, v]]); };
   const two = (k1, v1, k2, v2) => { const p = [[k1, v1], [k2, v2]].filter(x => x[1]); if (p.length) rows.push(p); };
-  one('Geschrieben von', esc(b.author));
+  one('Geschrieben von', b.author ? authorLinks(b.author) : '');
   one('Übersetzt von', esc(b.translator));
   one('Herausgegeben von', esc(b.editor));
   one('Verlag', esc(b.publisher));
@@ -704,7 +711,8 @@ VIEWS.help = () => {
       <p>Kein Cover gefunden? Tippe auf das Kamera-Symbol auf dem Cover. Du kannst es fotografieren oder ein Bild aus Fotos oder Dateien wählen, z. B. ein Cover, das du im Internet gefunden und gespeichert hast. Die App sieht dabei nur das eine Bild, das du auswählst.</p>`)}
     ${sec('Ein Buch ansehen', `<p>Ein Tipp auf ein Buch öffnet die Kurzansicht. Scrollst du dort nach unten, kommst du zu den Zitaten und Gedanken.</p>
       <p>Aufs Cover tippen oder nach links wischen öffnet die Details. Nach rechts wischen führt zurück.</p>
-      <p>${icon('eye', 'xs')} in der Kurzansicht: wählen, welche Angaben dort stehen (nur für dieses Buch). ${icon('pencil', 'xs')} in den Details: bearbeiten.</p>`)}
+      <p>${icon('eye', 'xs')} in der Kurzansicht: wählen, welche Angaben dort stehen (nur für dieses Buch). ${icon('pencil', 'xs')} in den Details: bearbeiten.</p>
+      <p>Tippst du auf den Namen der Autorin oder des Autors, siehst du alle ihre Bücher: oben die aus deiner Bibliothek, darunter weitere deutschsprachige Bücher von der Deutschen Nationalbibliothek. Mit + legst du eines auf die Wunschliste.</p>`)}
     ${sec('Zitate und Gedanken', `<p>Unter der Kurzansicht fügst du mit «+ Zitat» oder «+ Gedanke» etwas hinzu. Zitate stehen halbfett in «», Gedanken kursiv. Ein Gedanke kann auf ein Zitat antworten: Er steht dann eingerückt mit einem feinen Strich darunter. Sortiert wird nach Seitenzahl, Einträge ohne Seite kommen am Schluss.</p>
       <p>Tipp: Tippe ins Textfeld und wähle «Text scannen». Das iPhone öffnet die Kamera (eine Funktion von iOS, nicht der App) und übernimmt die Stelle direkt aus dem Buch.</p>
       <p>Ein Zitat oder einen Gedanken kannst du in der Kurzansicht zeigen: beim Bearbeiten «In der Kurzansicht zeigen» einschalten, oder in der Kurzansicht mit ${icon('eye', 'xs')} → «Zitat oder Gedanke» auswählen.</p>
@@ -722,6 +730,53 @@ VIEWS.help = () => {
     ${sec('Backup', `<p>Einstellungen → Backup sichern → «In Dateien sichern». Schicke die Datei ab und zu per AirDrop an deinen Mac, damit sie auch sicher ist, wenn das iPhone verloren geht.</p>
       <p>«Backup laden» ersetzt die ganze Bibliothek auf diesem iPhone durch das Backup.</p>`)}
     <div class="foot">Bibliothek · persönliche App, nur für dich</div>`;
+};
+
+/* ---------- Seite einer Autorin / eines Autors ---------- */
+
+const splitAuthors = s => (s || '').split(/\s*,\s*/).filter(Boolean);
+// Namen antippbar, aber ohne Link-Aussehen
+const authorLinks = s => splitAuthors(s).map(n =>
+  `<button class="alink" data-act="go" data-to="autor/${encodeURIComponent(n)}">${esc(n)}</button>`).join(', ');
+
+VIEWS.author = r => {
+  const who = r.who;
+  const mine = S.books.filter(b => splitAuthors(b.author).includes(who))
+    .sort((a, b) => (a.year || '9999').localeCompare(b.year || '9999') || cmp(a.title, b.title));
+  if (!S.author || S.author.who !== who) {
+    S.author = { who, loading: true, more: null };
+    booksByAuthor(who).then(list => {
+      if (!S.author || S.author.who !== who) return;
+      S.author.loading = false;
+      const have = new Set(mine.map(b => titleKey(b.title)));
+      S.author.more = (list || []).filter(x => !have.has(titleKey(x.title)));
+      S.author.failed = !list;
+      if (S.route.name === 'author') rerender();
+    });
+  }
+  const A = S.author;
+  const row = (cover, title, year, extra = '') => `<span class="acv">${cover}</span><span class="at"><b>${esc(title)}</b>${year ? `<span>${esc(year)}</span>` : ''}</span>${extra}`;
+  let more;
+  if (A.loading) more = '<p class="p">Suche bei der Deutschen Nationalbibliothek …</p>';
+  else if (A.failed) more = '<p class="p">Die Suche hat nicht geklappt. Ist das iPhone mit dem Internet verbunden?</p>';
+  else if (!A.more.filter(x => !x.added).length) more = '<p class="p">Keine weiteren deutschsprachigen Bücher gefunden.</p>';
+  else more = A.more.map((x, i) => {
+    if (x.added) return '';   // steht jetzt oben unter «In deiner Bibliothek»
+    const pseudo = { id: x.isbn || x.title, title: x.title, author: who };
+    const added = x.added && book(x.added);
+    return `<div class="arow">${row(coverHTML(pseudo, added ? coverSrc(added) : quickCoverUrl(x.isbn)), x.title, x.year,
+      added ? `<button class="ib" data-act="go" data-to="buch/${added.id}" aria-label="Auf der Wunschliste">${icon('check', 'sm')}</button>`
+        : `<button class="ib" data-act="addWish" data-i="${i}" aria-label="${esc(x.title)} auf die Wunschliste">${icon('plus', 'sm')}</button>`)}</div>`;
+  }).join('');
+  return `<header class="top">
+      <button class="ib" data-act="backPrev" aria-label="Zurück">${icon('chevL')}</button>
+      <span class="ttl">${esc(who)}</span><span class="ib"></span>
+    </header>
+    <div class="k mt">In deiner Bibliothek</div>
+    ${mine.map(b => `<a class="arow" href="#/buch/${b.id}" data-nav>${row(coverHTML(b), b.title, b.year)}</a>`).join('') || '<p class="p">–</p>'}
+    <div class="k mt">Weitere Bücher</div>
+    ${more}
+    ${A.more && A.more.length ? '<p class="small mt">Quelle: Deutsche Nationalbibliothek, nur deutschsprachige Ausgaben. Mit + legst du ein Buch auf die Wunschliste.</p>' : ''}`;
 };
 
 VIEWS.tags = () => {
@@ -1201,6 +1256,24 @@ async function commitNote() {
 const ACT = {
   go: el => go(el.dataset.to),
   back: el => back(el.dataset.to || ''),
+  backPrev: () => backPrev(),
+  addWish: async el => {
+    const A = S.author, r = A && A.more && A.more[+el.dataset.i];
+    if (!r || r.added) return;
+    const b = emptyBook();
+    for (const k of LOOKUP_KEYS) if (r[k]) b[k] = r[k];
+    Object.assign(b, { title: r.title, isbn: r.isbn || '', status: 'wunsch', wishSince: todayISO(), reads: [] });
+    if (r.keywords && r.keywords.length) b.keywords = r.keywords;
+    await saveBook(b);
+    r.added = b.id;
+    rerender();
+    if (validISBN(b.isbn)) {
+      const c = await findCover(b.isbn);
+      if (c && c.blob) { await db.putCover(b.id, c.blob); setCoverBlob(b.id, c.blob); }
+      else if (c && c.url) { b.coverUrl = c.url; await saveBook(b); }
+      if (S.route.name === 'author') rerender();
+    }
+  },
   add: () => { S.openScan = true; go('neu'); },
   search: () => {
     S.searchOpen = !S.searchOpen;
@@ -1621,7 +1694,8 @@ document.addEventListener('touchend', e => {
   touch = null;
   if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
   const r = S.route;
-  if (r.name === 'kurz') { if (dx < 0) go(`buch/${r.id}/details`); else back(''); }
+  if (r.name === 'kurz') { if (dx < 0) go(`buch/${r.id}/details`); else backPrev(); }
+  else if (r.name === 'author' && dx > 0) backPrev();
   else if (r.name === 'details' && dx > 0) back(`buch/${r.id}`);
   else if (['settings', 'import'].includes(r.name) && dx > 0) back('');
   else if (['fields', 'themes', 'tags', 'stats', 'help', 'enrich'].includes(r.name) && dx > 0) back('einstellungen');
