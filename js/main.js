@@ -478,6 +478,7 @@ function ensureDraft(r) {
   S.draftKey = r.p;
   S.fillMsg = '';
   S.filled = {};
+  S.themeSugg = [];
   S.draftCover = null;
   return true;
 }
@@ -605,6 +606,9 @@ VIEWS.edit = r => {
     <div class="sec">Einordnung</div>
     ${fbox('genre', `<div class="k">Genre${fillTag('genre')}</div>${chips('genre', GENRES.map(g => [g, g]), { toggle: true })}`)}
     ${fbox('themes', `<div class="k">Themen${fillTag('themes')}</div>${chips('themes', themes.map(t => [t, t]), { multi: true, add: '<button class="ch add" data-act="newTheme">+ Neues Thema</button>' })}`)}
+    ${(S.themeSugg || []).length ? `<div class="k">Vorschläge für neue Themen</div>
+      <div class="chips">${S.themeSugg.map(s => `<button class="ch add" data-act="addSugg" data-v="${esc(s.t)}" title="${esc(s.src)}">+ ${esc(s.t)}</button>`).join('')}</div>
+      <p class="small hint">Aus den Stichwörtern der Bibliotheken und Verlage. Ein Tipp legt das Thema an und fügt es diesem Buch hinzu.</p>` : ''}
     ${fbox('tags', `<div class="k">Tags${fillTag('tags')}</div>${chips('tags', tags.map(t => [t, t]), { multi: true, add: '<button class="ch add" data-act="newTag">+ Neuer Tag</button>' })}`)}
 
     <div class="sec">Zitate und Gedanken</div>
@@ -723,7 +727,7 @@ VIEWS.help = () => {
       <p>Unter «Angaben ergänzen» sucht die App fehlende Angaben zu diesem Buch. Vorhandenes bleibt, wie es ist.</p>
       <p>Ergänzte Angaben sind salbeigrün markiert. Daneben steht die Quelle, ein Tipp darauf öffnet sie im Browser. Bei Themen steht auch das Stichwort, das sie ausgelöst hat. Gefällt dir ein Vorschlag nicht, verwirfst du ihn mit ×, oder alle auf einmal mit «Alle verwerfen».</p>`)}
     ${sec('Themen und Tags', `<p>Themen beschreiben den Inhalt (z. B. Queer, Migration), Tags sind für Persönliches (z. B. Buchclub, Ferien). In den Einstellungen benennst du sie um oder löschst sie, die Änderung gilt für alle Bücher.</p>
-      <p>Die App erkennt Themen und Tags in den Schlagwörtern der Bibliotheken. Legst du ein neues an, schlägt sie dir die passenden Bücher vor.</p>`)}
+      <p>Die App erkennt Themen in den Stichwörtern der Bibliotheken und Verlage. Legst du ein neues Thema an, schlägt sie dir die passenden Bücher vor. Beim Ergänzen schlägt sie auch neue Themen vor, die es in deiner Liste noch nicht gibt. Tags vergibst nur du.</p>`)}
     ${sec('Kurzansicht einstellen', `<p>Einstellungen → Alle Felder. Oben stehen pro Status (Gelesen, Am Lesen, Wunschliste) die Standard-Angaben. Unter «Weitere Angaben» tippst du z. B. auf Genre und wählst, bei welchen Büchern es erscheint.</p>
       <p>Für ein einzelnes Buch kannst du das übersteuern: in der Kurzansicht mit ${icon('eye', 'xs')}.</p>`)}
     ${sec('Importieren und ergänzen', `<p>Einstellungen → Importieren: eine CSV-Datei aus Bookstats, Goodreads, StoryGraph oder Excel. Du siehst vorher, welche Spalte wohin kommt.</p>
@@ -939,8 +943,32 @@ function fillFromLookup(b, res, all = false, fields = null) {
     b[k] = ex.map(e => e.name);
   };
   if (!b.themes.length && (!fields || fields.themes)) terms('themes', S.settings.themes, S.settings.themeAlias);
-  if (!b.tags.length && (!fields || fields.tags)) terms('tags', allTags(), {});
+  // Tags sind persönlich: die App sucht sie nie selbst
   return ch;
+}
+
+/**
+ * Vorschläge für neue Themen: Stichwörter, die zu keinem vorhandenen Thema passen.
+ * Zuerst die Schlagwörter der Bibliotheken, dann die des Verlags; ohne Preise, Personen und allgemeine Wörter.
+ */
+const NOT_A_THEME = /roman|belletristik|literatur|erzählende|debüt|bestseller|buch|ausgabe|preis|award|prize|shortlist|longlist|nominier|autor|übersetz|lyrik|essay|sachbuch|generation|geschichte \d/i;
+function themeSuggestions(res, b) {
+  const have = new Set([...S.settings.themes, ...b.themes].map(x => x.toLowerCase()));
+  const lib = (res.kw || []).filter(k => /^Schlagwörter/.test(k.src));
+  const pub = (res.kw || []).filter(k => !/^Schlagwörter/.test(k.src));
+  const out = [], seen = new Set();
+  for (const k of [...lib, ...pub]) {
+    const t = k.t.trim();
+    const key = t.toLowerCase();
+    if (seen.has(key) || have.has(key)) continue;
+    if (t.length < 3 || t.length > 28 || /\d|,|\(/.test(t) || NOT_A_THEME.test(t)) continue;
+    if (matchTerms([t], S.settings.themes, S.settings.themeAlias).length) continue;   // passt schon zu einem Thema
+    if (b.author && b.author.toLowerCase().includes(key)) continue;
+    seen.add(key);
+    out.push({ t, src: k.src });
+    if (out.length >= 8) break;
+  }
+  return out;
 }
 
 /** Merkt sich im Bearbeiten, welche Felder ergänzt wurden (für Markierung und Verwerfen). */
@@ -978,9 +1006,9 @@ const ENRICH_FIELDS = [
   ['author', 'Geschrieben von'], ['subtitle', 'Untertitel'], ['translator', 'Übersetzt von'],
   ['editor', 'Herausgegeben von'], ['publisher', 'Verlag'], ['year', 'Erschienen'], ['pages', 'Seiten'],
   ['language', 'Sprache'], ['originalLanguage', 'Originalsprache'], ['originalTitle', 'Originaltitel'],
-  ['series', 'Reihe und Band'], ['edition', 'Ausgabe'], ['genre', 'Genre'], ['themes', 'Themen'], ['tags', 'Tags']
+  ['series', 'Reihe und Band'], ['edition', 'Ausgabe'], ['genre', 'Genre'], ['themes', 'Themen']
 ];
-const ENRICH_DEFAULT = Object.fromEntries([['cover', true], ...ENRICH_FIELDS.map(([k]) => [k, k !== 'themes' && k !== 'tags'])]);
+const ENRICH_DEFAULT = Object.fromEntries([['cover', true], ...ENRICH_FIELDS.map(([k]) => [k, k !== 'themes'])]);
 const enrichOpts = () => ({ ...ENRICH_DEFAULT, ...(S.settings.enrich || {}) });
 
 /** Sucht für alle Bücher mit ISBN die gewählten fehlenden Angaben und Cover. Vorhandenes bleibt unverändert. */
@@ -1026,7 +1054,7 @@ VIEWS.enrich = () => {
     <div class="k mt">Angaben</div>
     <div class="chips"><button class="ch" data-act="enrAll" data-v="1">Alle</button><button class="ch" data-act="enrAll" data-v="0">Keine</button></div>
     ${ENRICH_FIELDS.map(([k, l]) => row(k, l)).join('')}
-    <p class="small">Themen und Tags werden nur bei Büchern ergänzt, die noch keine haben.</p>
+    <p class="small">Themen werden nur bei Büchern ergänzt, die noch keine haben. Tags vergibst nur du.</p>
     <div class="mt">${e && e.running
       ? `<p class="p" id="prog">${enrichText()}</p>`
       : `${e ? `<p class="p" id="prog">${enrichText()}</p>` : ''}<button class="btn pri" data-act="enrStart">Ergänzen starten</button>`}</div>`;
@@ -1186,6 +1214,7 @@ async function handleISBN(raw) {
     return;
   }
   markFilled(fillFromLookup(d, res, S.draftNew));
+  S.themeSugg = themeSuggestions(res, d);
   if (!draftCoverSrc()) {
     scanMsg('Cover wird gesucht …');
     const c = await findCover(isbn, res.covers);
@@ -1341,7 +1370,6 @@ const ACT = {
     if (!t) return;
     if (!S.settings.tags.includes(t)) { S.settings.tags.push(t); await saveSettings(); }
     if (S.draft && S.route.name === 'edit' && !S.draft.tags.includes(t)) S.draft.tags.push(t);
-    if (S.route.name === 'tags') await offerTheme(t, 'tags');
     rerender();
   },
   renameTag: async el => {
@@ -1351,7 +1379,6 @@ const ACT = {
     if (!S.settings.tags.includes(t)) S.settings.tags.push(t);
     await saveSettings();
     for (const b of S.books) if (b.tags.includes(old)) { b.tags = [...new Set(b.tags.map(x => (x === old ? t : x)))]; await saveBook(b); }
-    await offerTheme(t, 'tags');
     rerender();
   },
   delTag: async el => {
@@ -1370,6 +1397,7 @@ const ACT = {
     const res = await lookupISBN(normISBN(d.isbn));
     if (S.draft !== d) return;
     const ch = res ? fillFromLookup(d, res) : [];
+    S.themeSugg = res ? themeSuggestions(res, d) : [];
     markFilled(ch);
     let n = ch.length;
     if (!draftCoverSrc()) {
@@ -1383,6 +1411,12 @@ const ACT = {
   unfillAll: () => { for (const k of Object.keys(S.filled)) unfill(k); rerender(); },
   scanClose: () => closeScanner(),
   coverPick: () => { S.sheet = { kind: 'cover' }; drawSheet(); },
+  addSugg: async el => {
+    const t = el.dataset.v;   // kommt erst beim Sichern in die Themenliste
+    if (!S.draft.themes.includes(t)) S.draft.themes.push(t);
+    S.themeSugg = (S.themeSugg || []).filter(s => s.t !== t);
+    rerender();
+  },
   noteFeat: () => { S.sheet.feat = !S.sheet.feat; drawSheet(); },
   featPick: () => { S.sheet = { kind: 'feat', id: S.sheet.id }; drawSheet(); },
   featBack: () => { S.sheet = { kind: 'eye', id: S.sheet.id }; drawSheet(); },
@@ -1408,6 +1442,9 @@ const ACT = {
     d.reads = d.reads.filter(x => x.start || x.end);
     const n = normISBN(d.isbn);
     if (validISBN(n)) d.isbn = n;
+    // Neue Themen dieses Buches (z. B. aus Vorschlägen) in die Themenliste übernehmen
+    const newThemes = d.themes.filter(x => !S.settings.themes.includes(x));
+    if (newThemes.length) { S.settings.themes.push(...newThemes); await saveSettings(); }
     const c = S.draftCover;
     if (c && c.remove) { await db.deleteCover(d.id); dropCoverBlob(d.id); d.coverUrl = ''; }
     else if (c && c.blob) { await db.putCover(d.id, c.blob); setCoverBlob(d.id, c.blob); URL.revokeObjectURL(c.url); }
