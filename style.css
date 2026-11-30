@@ -67,6 +67,27 @@ a { color: inherit; text-decoration: none; }
 .it { display: block; margin-bottom: 20px; }
 .it b { display: block; font-size: 16px; font-weight: 500; line-height: 1.3; }
 .it span { display: block; font-size: 13px; margin-top: 2px; }
+/* Filter */
+.fbtn { position: relative; }
+.badge { position: absolute; top: 4px; right: 2px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px;
+  background: var(--fg); color: var(--bg); font-size: 9px; font-weight: 500; line-height: 15px; text-align: center; }
+.bubs { display: flex; gap: 5px; overflow-x: auto; white-space: nowrap; margin: 0 -16px 14px; padding: 0 16px;
+  scrollbar-width: none; }
+.bubs::-webkit-scrollbar { display: none; }
+.bub { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1;
+  padding: 4px 7px 4px 9px; border-radius: 999px; border: .5px solid var(--fg); }
+.bub .ic { width: 11px; height: 11px; }
+.sortbtn { display: flex; justify-content: space-between; align-items: flex-start; width: 100%; padding: 4px 0; text-align: left; }
+.sortbtn .k { display: block; }
+.sortv { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; }
+.sortlist { margin-top: 6px; }
+.sortlist .b { font-weight: 500; }
+.fk { font-size: 9px; font-weight: 500; text-transform: uppercase; letter-spacing: .06em; margin: 24px 0 9px; }
+.rates { display: flex; gap: 7px; }
+.stc { width: 32px; height: 32px; border-radius: 50%; border: .5px solid var(--fg); font-size: 11px;
+  display: inline-flex; align-items: center; justify-content: center; }
+.stc.on { background: var(--fg); color: var(--bg); }
+
 /* Regal */
 .shelfmode { display: flex; flex-direction: column; height: 100vh; height: 100svh; padding-bottom: 0; overflow: hidden; }
 .shelfmode #libList { flex: 1; min-height: 0; display: flex; flex-direction: column; }

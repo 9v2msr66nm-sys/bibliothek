@@ -5,6 +5,7 @@ import { lookupISBN, findCover, normISBN, validISBN } from './lookup.js';
 import { readFileText, parseCSV, FIELDS, autoMap, buildBooks, repeatedDate, dupKey } from './import.js';
 import { makeBackup, readBackup, restoreBackup } from './backup.js';
 import { createScanner } from './scan.js';
+import { SORTS, MORE, STATUS_LABELS, emptyFilter, applyFilter, sortBooks, bubbles, matchesSearch } from './filter.js';
 
 /* ================= Grundlagen ================= */
 
@@ -13,6 +14,7 @@ const STATUS = [['gelesen', 'Gelesen'], ['lesen', 'Am Lesen'], ['wunsch', 'Wunsc
 const ORIGIN = [['gekauft', 'Gekauft'], ['geschenkt', 'Geschenkt'], ['ausgeliehen', 'Ausgeliehen']];
 const DEFAULTS = {
   theme: 'auto', font: 'helvetica', view: 'grid',
+  sort: { by: 'title', dir: 'asc' },
   kurz: { readDate: true, rating: true, startDate: true, page: true, wishSince: true, recommended: true },
   themes: ['Queer', 'Feministisch', 'Trans', 'Migration', 'Klasse', 'Behinderung', 'Körper', 'Familie', 'Erinnerung', 'Natur', 'Schweiz']
 };
@@ -27,7 +29,7 @@ const app = document.getElementById('app');
 const S = {
   books: [], settings: structuredClone(DEFAULTS), urls: new Map(),
   route: { name: 'lib', p: '' }, anim: '', stack: [], scroll: {}, keep: false,
-  search: '', searchOpen: false,
+  search: '', searchOpen: false, filter: emptyFilter(), sortOpen: false, themesOpen: false,
   draft: null, draftKey: null, draftNew: false, draftCover: null,
   sheet: null, imp: null, enrich: null, scanner: null
 };
@@ -90,6 +92,8 @@ function parseRoute() {
   if (p === 'einstellungen/felder') return { name: 'fields', p };
   if (p === 'einstellungen/themen') return { name: 'themes', p };
   if (p === 'import') return { name: 'import', p };
+  if (p === 'filter') return { name: 'filter', p };
+  if (p === 'filter/weitere') return { name: 'filterMore', p };
   return { name: 'lib', p: '' };
 }
 
@@ -133,14 +137,16 @@ const AFTER = {};
 
 function visibleBooks() {
   const q = S.search.trim().toLowerCase();
-  let list = S.books;
-  if (q) list = list.filter(b => [b.title, b.subtitle, b.author, b.series].join(' ').toLowerCase().includes(q));
-  return [...list].sort((a, b) => cmp(a.title, b.title));
+  let list = applyFilter(S.books, S.filter);
+  if (q) list = list.filter(b => matchesSearch(b, q));
+  return sortBooks(list, S.settings.sort);
 }
 
 function libList() {
   const list = visibleBooks();
-  if (!list.length) return `<div class="empty"><div class="v">Nichts gefunden.</div></div>`;
+  if (!list.length) {
+    return `<div class="empty"><div class="v">Nichts gefunden.</div>${bubbles(S.filter).length ? '<button class="btn" data-act="fReset">Filter zurücksetzen</button>' : ''}</div>`;
+  }
   if (S.settings.view === 'shelf') {
     return `<div class="shelf" id="shelf"><span class="shelf-sp"></span>${list.map((b, i) =>
       `<a class="shelf-it" href="#/buch/${b.id}" data-nav data-i="${i}" data-id="${b.id}" aria-label="${esc(b.title)}">${coverHTML(b)}</a>`).join('')}<span class="shelf-sp"></span></div>
@@ -157,15 +163,20 @@ function libList() {
 
 VIEWS.lib = () => {
   const v = S.settings.view;
+  const bub = bubbles(S.filter), nf = bub.length;
   let h = `<header class="top">
     <button class="ib" data-act="add" aria-label="Buch hinzufügen">${icon('plus')}</button>
     <span class="grp">
       <button class="ib" data-act="search" aria-label="Suchen">${icon('search')}</button>
+      <button class="ib fbtn" data-act="go" data-to="filter" aria-label="Filter${nf ? `, ${nf} aktiv` : ''}">${icon('filter')}${nf ? `<span class="badge">${nf}</span>` : ''}</button>
       <button class="ib" data-act="toggleView" aria-label="Ansicht wechseln, jetzt ${VIEW_NAMES[v]}">${icon(VIEW_ICONS[v])}</button>
       <button class="ib" data-act="go" data-to="einstellungen" aria-label="Einstellungen">${icon('settings')}</button>
     </span></header>`;
   if (S.searchOpen) {
-    h += `<div class="srch"><input id="q" type="search" placeholder="Titel oder Name" value="${esc(S.search)}" autocomplete="off" enterkeyhint="search"><button class="txtbtn" data-act="closeSearch">Abbrechen</button></div>`;
+    h += `<div class="srch"><input id="q" type="search" placeholder="Titel, Name, Genre, Thema …" value="${esc(S.search)}" autocomplete="off" enterkeyhint="search"><button class="txtbtn" data-act="closeSearch">Abbrechen</button></div>`;
+  }
+  if (nf && S.books.length) {
+    h += `<div class="bubs">${bub.map((x, i) => `<button class="bub" data-act="fRemove" data-i="${i}" aria-label="Filter ${esc(x.label)} entfernen">${esc(x.label)} ${icon('x', 'xs')}</button>`).join('')}</div>`;
   }
   if (!S.books.length) {
     return h + `<div class="empty">
@@ -179,6 +190,64 @@ AFTER.lib = () => {
   document.querySelector('.v-lib')?.classList.toggle('shelfmode', S.settings.view === 'shelf' && S.books.length > 0);
   mountShelf();
   if (S.focusSearch) { S.focusSearch = false; document.getElementById('q')?.focus(); }
+};
+
+/* ---------- Filter (Bauplan, Abschnitt 6) ---------- */
+
+function fChips(group, values, labels = values) {
+  const sel = S.filter[group];
+  return values.map((v, i) => `<button class="ch${sel.includes(v) ? ' on' : ''}" data-act="fToggle" data-g="${group}" data-v="${esc(v)}">${esc(labels[i])}</button>`).join('');
+}
+const countText = () => {
+  const n = applyFilter(S.books, S.filter).length;
+  return n === S.books.length ? `Alle ${n} Bücher` : `${n} von ${S.books.length} Büchern`;
+};
+
+VIEWS.filter = () => {
+  const f = S.filter, s = S.settings.sort;
+  const sortLabel = (SORTS.find(x => x[0] === s.by) || SORTS[0])[1];
+  const arrow = d => icon(d === 'desc' ? 'arrowD' : 'arrowU', 'xs');
+  // Themen: gewählte und die ersten vier, Rest über «+ N»
+  const all = S.settings.themes;
+  const shown = S.themesOpen ? all : [...new Set([...f.themes, ...all.slice(0, 4)])];
+  const rest = all.length - shown.length;
+  const moreSel = MORE.reduce((n, [k]) => n + f[k].length, 0) + (f.lent ? 1 : 0);
+  return `<header class="top">
+      <button class="txtbtn" data-act="fReset">Zurücksetzen</button>
+      <button class="txtbtn b" data-act="back" data-to="">Fertig</button>
+    </header>
+    <button class="sortbtn" data-act="fSortOpen" aria-expanded="${S.sortOpen}">
+      <span><span class="k">Sortieren</span><span class="sortv">${sortLabel} ${arrow(s.dir)}</span></span>${icon(S.sortOpen ? 'chevU' : 'chevD', 'sm')}
+    </button>
+    ${S.sortOpen ? `<div class="sortlist">${SORTS.map(([k, l]) => `<button class="row" data-act="fSort" data-k="${k}"><span${k === s.by ? ' class="b"' : ''}>${l}</span>${k === s.by ? arrow(s.dir) : ''}</button>`).join('')}</div>` : ''}
+    <div class="fk">Status</div>
+    <div class="chips"><button class="ch${!f.status ? ' on' : ''}" data-act="fStatus" data-v="">Alle</button>${STATUS.map(([v, l]) => `<button class="ch${f.status === v ? ' on' : ''}" data-act="fStatus" data-v="${v}">${l}</button>`).join('')}</div>
+    <div class="fk">Genre</div>
+    <div class="chips">${fChips('genres', GENRES)}</div>
+    <div class="fk">Themen</div>
+    <div class="chips">${fChips('themes', shown)}${rest > 0 ? `<button class="ch" data-act="fThemesOpen">+ ${rest}</button>` : ''}</div>
+    <div class="fk">Bewertung</div>
+    <div class="rates">${[1, 2, 3, 4, 5].map(n => `<button class="stc${f.ratings.includes(n) ? ' on' : ''}" data-act="fToggle" data-g="ratings" data-v="${n}" aria-label="${n} Sterne">${n}</button>`).join('')}</div>
+    <div class="fk">Weitere</div>
+    <button class="row" data-act="go" data-to="filter/weitere"><span>Format, Autor:innen, Verlag, Jahr, Tags …${moreSel ? ` · ${moreSel} gewählt` : ''}</span>${icon('chevR')}</button>
+    <div class="foot">${countText()}</div>`;
+};
+
+VIEWS.filterMore = () => {
+  const f = S.filter;
+  let h = `<header class="top">
+      <button class="ib" data-act="back" data-to="filter" aria-label="Zurück">${icon('chevL')}</button>
+      <span class="ttl">Weitere</span><span class="ib"></span>
+    </header>`;
+  for (const [k, label, vals] of MORE) {
+    const values = [...new Set(S.books.flatMap(vals))];
+    if (!values.length) continue;
+    values.sort(k === 'years' ? (a, b) => b.localeCompare(a) : k === 'authors' ? (a, b) => cmp(a.split(' ').at(-1), b.split(' ').at(-1)) : cmp);
+    h += `<div class="fk">${label}</div><div class="chips">${fChips(k, values)}</div>`;
+  }
+  h += `<div class="fk">Verliehen</div>${toggleRow('Nur verliehene Bücher', 'lent', f.lent, 'fLent')}
+    <div class="foot">${countText()}</div>`;
+  return h;
 };
 
 /* ---------- Regal: seitwärts blättern, mittleres Cover frontal ---------- */
@@ -767,6 +836,29 @@ const ACT = {
     rerender();
   },
   closeSearch: () => { S.searchOpen = false; S.search = ''; rerender(); },
+  // Filter
+  fToggle: el => {
+    const g = el.dataset.g, v = g === 'ratings' ? +el.dataset.v : el.dataset.v, arr = S.filter[g];
+    const i = arr.indexOf(v);
+    if (i < 0) arr.push(v); else arr.splice(i, 1);
+    S.shelfIdx = 0;
+    rerender();
+  },
+  fStatus: el => { S.filter.status = el.dataset.v; S.shelfIdx = 0; rerender(); },
+  fLent: () => { S.filter.lent = !S.filter.lent; S.shelfIdx = 0; rerender(); },
+  fThemesOpen: () => { S.themesOpen = true; rerender(); },
+  fSortOpen: () => { S.sortOpen = !S.sortOpen; rerender(); },
+  fSort: async el => {
+    const k = el.dataset.k, s = S.settings.sort;
+    if (s.by === k) s.dir = s.dir === 'asc' ? 'desc' : 'asc';
+    else S.settings.sort = { by: k, dir: SORTS.find(x => x[0] === k)[2] };
+    S.shelfIdx = 0;
+    await saveSettings();
+    rerender();
+  },
+  fReset: () => { S.filter = emptyFilter(); S.themesOpen = false; S.shelfIdx = 0; rerender(); },
+  fRemove: el => { bubbles(S.filter)[+el.dataset.i].remove(S.filter); S.shelfIdx = 0; rerender(); },
+
   toggleView: async () => {
     const i = VIEWS_ORDER.indexOf(S.settings.view);
     S.settings.view = VIEWS_ORDER[(i + 1) % VIEWS_ORDER.length];
@@ -1042,6 +1134,8 @@ document.addEventListener('touchend', e => {
   else if (r.name === 'details' && dx > 0) back(`buch/${r.id}`);
   else if (['settings', 'import'].includes(r.name) && dx > 0) back('');
   else if (['fields', 'themes'].includes(r.name) && dx > 0) back('einstellungen');
+  else if (r.name === 'filter' && dx > 0) back('');
+  else if (r.name === 'filterMore' && dx > 0) back('filter');
 }, { passive: true });
 
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyLook);
@@ -1050,7 +1144,11 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyLoo
 
 async function load() {
   const saved = (await db.getMeta('settings')) || {};
-  S.settings = { ...structuredClone(DEFAULTS), ...saved, kurz: { ...DEFAULTS.kurz, ...(saved.kurz || {}) } };
+  S.settings = {
+    ...structuredClone(DEFAULTS), ...saved,
+    kurz: { ...DEFAULTS.kurz, ...(saved.kurz || {}) },
+    sort: { ...DEFAULTS.sort, ...(saved.sort || {}) }
+  };
   applyLook();
   S.books = (await db.allBooks()).map(normalize);
   for (const u of S.urls.values()) URL.revokeObjectURL(u);

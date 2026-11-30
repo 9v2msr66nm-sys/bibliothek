@@ -47,7 +47,7 @@ export const uid = () => (crypto.randomUUID ? crypto.randomUUID()
 export const cmp = (a, b) => String(a).localeCompare(String(b), 'de', { sensitivity: 'base', numeric: true });
 
 /** Pastellfarben für Bücher ohne Cover: Lavendel, Salbei, Rosé, Himmelblau, Sand, Mint, Flieder */
-export const PASTELS = ['#DCD3EA', '#CDD9C5', '#F0DAD3', '#D3E2EE', '#ECE3CF', '#D5E8DF', '#E8D6E6'];
+export const PASTELS = ['#CFC4E3', '#BFCDB6', '#E8C9BF', '#C3D5E6', '#DFD0B3', '#C4DCD0', '#DCC6DA'];
 export function pastel(b) {
   let h = 0;
   for (const c of String(b.id)) h = (h * 31 + c.charCodeAt(0)) | 0;

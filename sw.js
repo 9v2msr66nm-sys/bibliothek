@@ -1,11 +1,11 @@
 // Offline-Speicher der App. Mit Internet kommt immer die neueste Version, ohne Internet die gespeicherte.
 // Die Version nur erhöhen, wenn Dateien dazukommen oder wegfallen.
-const V = 'bib-v1';
+const V = 'bib-v2';
 const EXT = 'bib-ext';
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'js/main.js', 'js/db.js', 'js/util.js', 'js/icons.js', 'js/lookup.js',
-  'js/import.js', 'js/backup.js', 'js/scan.js',
+  'js/import.js', 'js/backup.js', 'js/scan.js', 'js/filter.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon.svg'
 ];
 
