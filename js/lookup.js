@@ -1,0 +1,212 @@
+// Buchdaten über die ISBN: Deutsche Nationalbibliothek, Google Books, Open Library.
+// Cover: Amazon-Bildadresse, Open Library, Google Books.
+const TIMEOUT = 9000;
+
+async function fetchT(url, opts = {}) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), TIMEOUT);
+  try { return await fetch(url, { ...opts, signal: c.signal }); }
+  finally { clearTimeout(t); }
+}
+async function getJSON(url) {
+  try { const r = await fetchT(url); return r.ok ? await r.json() : null; } catch { return null; }
+}
+async function getText(url) {
+  try { const r = await fetchT(url); return r.ok ? await r.text() : null; } catch { return null; }
+}
+
+/* ---------- ISBN ---------- */
+function check13(b12) {
+  let s = 0;
+  for (let i = 0; i < 12; i++) s += (+b12[i]) * (i % 2 ? 3 : 1);
+  return (10 - (s % 10)) % 10;
+}
+export function normISBN(s) {
+  const x = String(s || '').toUpperCase().replace(/[^0-9X]/g, '');
+  if (x.length === 10 && /^\d{9}[\dX]$/.test(x)) { const b = '978' + x.slice(0, 9); return b + check13(b); }
+  return x;
+}
+export function validISBN(x) {
+  return /^97[89]\d{10}$/.test(x) && check13(x) === +x[12];
+}
+
+/* ---------- Hilfen ---------- */
+const LANG = {
+  ger: 'Deutsch', deu: 'Deutsch', de: 'Deutsch', gsw: 'Schweizerdeutsch',
+  eng: 'Englisch', en: 'Englisch', fre: 'Französisch', fra: 'Französisch', fr: 'Französisch',
+  ita: 'Italienisch', it: 'Italienisch', spa: 'Spanisch', es: 'Spanisch', por: 'Portugiesisch', pt: 'Portugiesisch',
+  dut: 'Niederländisch', nld: 'Niederländisch', nl: 'Niederländisch', dan: 'Dänisch', da: 'Dänisch',
+  swe: 'Schwedisch', sv: 'Schwedisch', nor: 'Norwegisch', no: 'Norwegisch', pol: 'Polnisch', pl: 'Polnisch',
+  rus: 'Russisch', ru: 'Russisch', tur: 'Türkisch', tr: 'Türkisch', gre: 'Griechisch', el: 'Griechisch',
+  jpn: 'Japanisch', ja: 'Japanisch', kor: 'Koreanisch', ko: 'Koreanisch', chi: 'Chinesisch', zh: 'Chinesisch',
+  ara: 'Arabisch', ar: 'Arabisch', heb: 'Hebräisch', he: 'Hebräisch'
+};
+const flip = n => { const m = /^([^,]+),\s*(.+)$/.exec((n || '').trim()); return m ? `${m[2]} ${m[1]}` : (n || '').trim(); };
+const tidy = s => (s || '').replace(/[\u0098\u009C¬]/g, '').replace(/\s*[/:;,=]\s*$/, '').trim();
+const year = s => ((s || '').match(/\d{4}/) || [''])[0];
+
+const GENRES = [
+  [/graphic novel|\bcomic/i, 'Graphic Novel'],
+  [/\broman(e)?\b|\bnovels?\b/i, 'Roman'],
+  [/\berzählung(en)?\b|\bnovelle\b|\bkurzgeschichten?\b|short stories/i, 'Erzählung'],
+  [/\bessays?\b/i, 'Essay'],
+  [/\bmemoir|autobiogra/i, 'Memoir'],
+  [/\blyrik\b|\bgedichte\b|\bpoetry\b/i, 'Lyrik'],
+  [/sachbuch|sachbücher|non-?fiction/i, 'Sachbuch']
+];
+export function mapGenre(text) {
+  for (const [r, g] of GENRES) if (r.test(text || '')) return g;
+  return '';
+}
+
+/* ---------- Quellen ---------- */
+async function fromDNB(isbn) {
+  const q = encodeURIComponent('num=' + isbn);
+  const xml = await getText(`https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=${q}&recordSchema=MARC21-xml&maximumRecords=1`);
+  if (!xml) return null;
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const fields = [...doc.getElementsByTagNameNS('*', 'datafield')].map(df => ({
+    tag: df.getAttribute('tag'),
+    sub: [...df.getElementsByTagNameNS('*', 'subfield')].map(s => [s.getAttribute('code'), s.textContent.trim()])
+  }));
+  if (!fields.length) return null;
+  const all = tag => fields.filter(f => f.tag === tag);
+  const sf = (f, c) => (f && f.sub.find(s => s[0] === c) || [])[1] || '';
+  const first = (tag, c) => sf(all(tag)[0], c);
+  const roles = f => f.sub.filter(s => s[0] === '4').map(s => s[1]);
+  const persons = [...all('100'), ...all('700')];
+  const names = role => [...new Set(persons
+    .filter(f => roles(f).includes(role) || (role === 'aut' && f.tag === '100' && !roles(f).length))
+    .map(f => flip(tidy(sf(f, 'a')))))].join(', ');
+
+  const out = {
+    title: tidy(first('245', 'a')),
+    subtitle: tidy(first('245', 'b')),
+    author: names('aut'),
+    translator: names('trl'),
+    editor: names('edt'),
+    narrator: names('nrt')
+  };
+  const pub = all('264').find(f => sf(f, 'b')) || all('260')[0];
+  out.publisher = tidy(sf(pub, 'b'));
+  out.year = year(sf(pub, 'c'));
+  // «286, 13 Seiten» → 286 (erste Zahl = Haupttext)
+  const extent = first('300', 'a');
+  out.pages = /Seiten|S\.|pages|p\./.test(extent) ? ((extent.match(/\d+/) || [''])[0]) : '';
+  out.language = LANG[first('041', 'a')] || '';
+  // Nur Reihen einer Person (Feld 800, z. B. «Kopenhagen-Trilogie»), keine Verlagsreihen wie «edition suhrkamp»
+  const s800 = all('800').find(f => sf(f, 't'));
+  if (s800) {
+    out.series = tidy(sf(s800, 't'));
+    out.volume = (sf(s800, 'v').match(/\d+/) || [''])[0];
+  }
+  const binding = all('020').map(f => sf(f, 'c')).join(' ') + ' ' + first('250', 'a');
+  if (/brosch|kartoniert|taschenbuch|paperback|softcover/i.test(binding)) out.edition = 'Taschenbuch';
+  else if (/gebunden|festeinband|hardcover|pappband|leinen|\bgb\./i.test(binding)) out.edition = 'Hardcover';
+  out.genre = mapGenre(all('655').map(f => sf(f, 'a')).join(' '));
+  // «Roman» als Untertitel ist eigentlich das Genre
+  if (/^(roman|erzählungen?|novelle|gedichte|essays?)$/i.test(out.subtitle)) {
+    out.genre = out.genre || mapGenre(out.subtitle) || 'Erzählung';
+    out.subtitle = '';
+  }
+  return out.title ? out : null;
+}
+
+async function fromGoogle(isbn) {
+  const j = await getJSON(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`);
+  const v = j && j.items && j.items[0] && j.items[0].volumeInfo;
+  if (!v) return null;
+  const img = v.imageLinks && (v.imageLinks.thumbnail || v.imageLinks.smallThumbnail);
+  return {
+    title: v.title || '', subtitle: /^roman$/i.test(v.subtitle || '') ? '' : (v.subtitle || ''),
+    author: (v.authors || []).join(', '),
+    publisher: v.publisher || '', year: year(v.publishedDate),
+    pages: v.pageCount ? String(v.pageCount) : '',
+    language: LANG[v.language] || '',
+    genre: mapGenre((v.categories || []).join(' ')),
+    cover: img ? img.replace('http:', 'https:').replace('&edge=curl', '') : ''
+  };
+}
+
+async function fromOpenLibrary(isbn) {
+  const j = await getJSON(`https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&format=json&jscmd=data`);
+  const v = j && j['ISBN:' + isbn];
+  if (!v) return null;
+  return {
+    title: v.title || '', subtitle: v.subtitle || '',
+    author: (v.authors || []).map(a => a.name).join(', '),
+    publisher: (v.publishers || []).map(p => p.name).join(', '),
+    year: year(v.publish_date),
+    pages: v.number_of_pages ? String(v.number_of_pages) : ''
+  };
+}
+
+const KEYS = ['title', 'subtitle', 'author', 'translator', 'editor', 'narrator', 'publisher', 'year', 'pages',
+  'language', 'series', 'volume', 'edition', 'genre'];
+
+/** Sucht in allen drei Quellen und führt die Angaben zusammen (DNB zuerst). */
+export async function lookupISBN(isbn) {
+  const [dnb, gb, ol] = await Promise.all([fromDNB(isbn), fromGoogle(isbn), fromOpenLibrary(isbn)]);
+  const srcs = [dnb, gb, ol].filter(Boolean);
+  if (!srcs.length) return null;
+  const data = {};
+  for (const k of KEYS) {
+    const hit = srcs.find(s => s[k]);
+    if (hit) data[k] = hit[k];
+  }
+  const covers = coverCandidates(isbn);
+  if (gb && gb.cover) covers.push(gb.cover);
+  return { data, covers };
+}
+
+/** ISBN-13 (978…) in die alte 10-stellige Form umwandeln */
+function isbn10(x) {
+  if (!/^978\d{10}$/.test(x)) return '';
+  const b = x.slice(3, 12);
+  let s = 0;
+  for (let i = 0; i < 9; i++) s += (10 - i) * +b[i];
+  const c = (11 - (s % 11)) % 11;
+  return b + (c === 10 ? 'X' : c);
+}
+
+/**
+ * Cover-Quellen in der Reihenfolge, in der sie versucht werden.
+ * Die Verlagscover der DNB lassen sich aus einer Web-App nicht laden (Browser-Prüfung),
+ * darum zuerst die Cover-Adresse von Amazon (inoffiziell, aber zuverlässig), dann Open Library.
+ */
+function coverCandidates(isbn) {
+  const list = [];
+  const i10 = isbn10(isbn);
+  if (i10) list.push(`https://images-na.ssl-images-amazon.com/images/P/${i10}.01.LZZZZZZZ.jpg`);
+  list.push(`https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false`);
+  return list;
+}
+
+function imageLoads(url) {
+  return new Promise(res => {
+    const i = new Image();
+    const t = setTimeout(() => res(false), TIMEOUT);
+    i.onload = () => { clearTimeout(t); res(i.naturalWidth > 20); };
+    i.onerror = () => { clearTimeout(t); res(false); };
+    i.src = url;
+  });
+}
+
+/**
+ * Sucht ein Cover. Ergebnis: { blob } (gespeichert auf dem Gerät)
+ * oder { url } (wenn die Quelle kein Speichern erlaubt; wird offline zwischengespeichert).
+ */
+export async function findCover(isbn, candidates) {
+  const list = candidates && candidates.length ? candidates : coverCandidates(isbn);
+  for (const url of list) {
+    try {
+      const r = await fetchT(url, { mode: 'cors' });
+      if (!r.ok) continue;
+      const b = await r.blob();
+      if (b.size > 1500 && b.type.startsWith('image')) return { blob: b };
+      continue;
+    } catch { /* Quelle erlaubt kein Speichern – als Bild prüfen */ }
+    if (await imageLoads(url)) return { url };
+  }
+  return null;
+}
