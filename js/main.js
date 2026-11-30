@@ -348,6 +348,11 @@ function angaben(b) {
     const v = sh(k) && val(b);
     if (v) a.push([label, v]);
   }
+  const f = featuredNote(b);
+  if (f) {
+    a.push([f.type === 'zitat' ? 'Zitat' : 'Gedanke',
+      `<button class="feat ${f.type === 'zitat' ? 'q' : 't'}" data-act="toNotes">${f.type === 'zitat' ? `«${esc(f.text)}»` : esc(f.text)}</button>`]);
+  }
   return a;
 }
 
@@ -543,13 +548,12 @@ VIEWS.edit = r => {
       <button class="txtbtn b" data-act="saveEdit">Sichern</button>
     </header>
     <div class="ecv">
-      <label class="cvbox${S.filled.cover ? ' filled' : ''}" aria-label="Cover fotografieren oder wählen">${coverHTML(d, src)}<span class="cam">${icon('camera')}</span><input type="file" accept="image/*" data-change="coverFile"></label>
+      <button class="cvbox${S.filled.cover ? ' filled' : ''}" data-act="coverPick" aria-label="Cover fotografieren oder Bild wählen">${coverHTML(d, src)}<span class="cam">${icon('camera')}</span></button>
       <div class="ecv-side">
         ${fillSummary()}
         <div class="ecv-links">
           <button class="lnk" data-act="scan">${icon('barcode')} ISBN scannen</button>
           ${!S.draftNew && validISBN(normISBN(d.isbn)) ? `<button class="lnk" data-act="fillDraft">${icon('search')} ${S.fillMsg || 'Angaben ergänzen'}</button>` : ''}
-          ${src ? '<button class="lnk" data-act="removeCover">Cover entfernen</button>' : ''}
         </div>
       </div>
     </div>
@@ -696,19 +700,23 @@ VIEWS.help = () => {
       <p>Die Suche findet Titel, Namen, Verlag, Genre, Themen und Tags. Aktive Filter erscheinen als Blasen, mit × entfernst du sie wieder. Die Zahl am Filter-Symbol zeigt, wie viele aktiv sind.</p>`)}
     ${sec('Ein Buch hinzufügen', `<p>Tippe auf ${icon('plus', 'xs')}. Die Kamera öffnet sich. Halte den Barcode auf der Rückseite in den Rahmen, oder tippe die ISBN ein.</p>
       <p>Die App sucht Angaben und Cover bei Bibliotheken und Buchdiensten (DNB, swisscovery, Wikidata, Google Books, Open Library). Was sie gefunden hat, ist salbeigrün markiert, mit der Quelle daneben. Ein Tipp auf die Quelle öffnet sie im Browser, mit × verwirfst du eine Angabe.</p>
-      <p>Kein Cover gefunden? Tippe auf das Kamera-Symbol auf dem Cover und fotografiere es.</p>`)}
-    ${sec('Ein Buch ansehen', `<p>Ein Tipp auf ein Buch öffnet die Kurzansicht. Darunter stehen deine Zitate und Gedanken, einfach nach unten scrollen.</p>
+      <p>Keine ISBN, z. B. bei selbst verlegten Büchern? Tippe im Scanner unten auf «Ohne ISBN von Hand erfassen» und fülle die Felder selbst aus.</p>
+      <p>Kein Cover gefunden? Tippe auf das Kamera-Symbol auf dem Cover. Du kannst es fotografieren oder ein Bild aus Fotos oder Dateien wählen, z. B. ein Cover, das du im Internet gefunden und gespeichert hast. Die App sieht dabei nur das eine Bild, das du auswählst.</p>`)}
+    ${sec('Ein Buch ansehen', `<p>Ein Tipp auf ein Buch öffnet die Kurzansicht. Scrollst du dort nach unten, kommst du zu den Zitaten und Gedanken.</p>
       <p>Aufs Cover tippen oder nach links wischen öffnet die Details. Nach rechts wischen führt zurück.</p>
       <p>${icon('eye', 'xs')} in der Kurzansicht: wählen, welche Angaben dort stehen (nur für dieses Buch). ${icon('pencil', 'xs')} in den Details: bearbeiten.</p>`)}
     ${sec('Zitate und Gedanken', `<p>Unter der Kurzansicht fügst du mit «+ Zitat» oder «+ Gedanke» etwas hinzu. Zitate stehen halbfett in «», Gedanken kursiv. Ein Gedanke kann auf ein Zitat antworten: Er steht dann eingerückt mit einem feinen Strich darunter. Sortiert wird nach Seitenzahl, Einträge ohne Seite kommen am Schluss.</p>
-      <p>Tipp: Tippe ins Textfeld und wähle «Text scannen», um eine Stelle direkt aus dem Buch zu übernehmen.</p>
+      <p>Tipp: Tippe ins Textfeld und wähle «Text scannen». Das iPhone öffnet die Kamera (eine Funktion von iOS, nicht der App) und übernimmt die Stelle direkt aus dem Buch.</p>
+      <p>Ein Zitat oder einen Gedanken kannst du in der Kurzansicht zeigen: beim Bearbeiten «In der Kurzansicht zeigen» einschalten, oder in der Kurzansicht mit ${icon('eye', 'xs')} → «Zitat oder Gedanke» auswählen.</p>
       <p class="small">So sieht das aus (Beispiel):</p>
       <div class="demo">${notesHTML({ notes: DEMO_NOTES })}</div>`)}
     ${sec('Bearbeiten', `<p>Leere Felder zeigen «–». Ein Datum tippst du einfach ein, z. B. 30.11.26. Die App schreibt es danach aus: 30. November 2026.</p>
-      <p>Unter «Angaben ergänzen» sucht die App fehlende Angaben zu diesem Buch. Vorhandenes bleibt, wie es ist.</p>`)}
+      <p>Unter «Angaben ergänzen» sucht die App fehlende Angaben zu diesem Buch. Vorhandenes bleibt, wie es ist.</p>
+      <p>Ergänzte Angaben sind salbeigrün markiert. Daneben steht die Quelle, ein Tipp darauf öffnet sie im Browser. Bei Themen steht auch das Stichwort, das sie ausgelöst hat. Gefällt dir ein Vorschlag nicht, verwirfst du ihn mit ×, oder alle auf einmal mit «Alle verwerfen».</p>`)}
     ${sec('Themen und Tags', `<p>Themen beschreiben den Inhalt (z. B. Queer, Migration), Tags sind für Persönliches (z. B. Buchclub, Ferien). In den Einstellungen benennst du sie um oder löschst sie, die Änderung gilt für alle Bücher.</p>
       <p>Die App erkennt Themen und Tags in den Schlagwörtern der Bibliotheken. Legst du ein neues an, schlägt sie dir die passenden Bücher vor.</p>`)}
-    ${sec('Kurzansicht einstellen', `<p>Einstellungen → Alle Felder. Oben stehen pro Status (Gelesen, Am Lesen, Wunschliste) die Standard-Angaben. Unter «Weitere Angaben» tippst du z. B. auf Genre und wählst, bei welchen Büchern es erscheint.</p>`)}
+    ${sec('Kurzansicht einstellen', `<p>Einstellungen → Alle Felder. Oben stehen pro Status (Gelesen, Am Lesen, Wunschliste) die Standard-Angaben. Unter «Weitere Angaben» tippst du z. B. auf Genre und wählst, bei welchen Büchern es erscheint.</p>
+      <p>Für ein einzelnes Buch kannst du das übersteuern: in der Kurzansicht mit ${icon('eye', 'xs')}.</p>`)}
     ${sec('Importieren und ergänzen', `<p>Einstellungen → Importieren: eine CSV-Datei aus Bookstats, Goodreads, StoryGraph oder Excel. Du siehst vorher, welche Spalte wohin kommt.</p>
       <p>«Fehlende Angaben und Cover ergänzen» füllt bei allen Büchern leere Felder aus.</p>`)}
     ${sec('Backup', `<p>Einstellungen → Backup sichern → «In Dateien sichern». Schicke die Datei ab und zu per AirDrop an deinen Mac, damit sie auch sicher ist, wenn das iPhone verloren geht.</p>
@@ -996,7 +1004,8 @@ SHEETS.note = () => {
       <button class="txtbtn b" data-act="noteSave">Sichern</button>
     </div>
     <label class="fld"><span class="k">${isQ ? 'Zitat' : 'Gedanke'}</span><textarea data-sf="text" rows="5" placeholder="–">${esc(n.text)}</textarea></label>
-    ${isQ ? '<p class="small">Tipp: Ins Textfeld tippen, dann «Text scannen» wählen, um eine Stelle direkt aus dem Buch zu übernehmen.</p>' : ''}
+    ${isQ ? '<p class="small">Tipp: Ins Textfeld tippen und «Text scannen» wählen. Das iPhone öffnet die Kamera (eine Funktion von iOS) und übernimmt den Text direkt aus dem Buch.</p>' : ''}
+    ${toggleRow('In der Kurzansicht zeigen', 'feat', !!S.sheet.feat, 'noteFeat')}
     <div class="pair mt">
       <label class="fld"><span class="k">Seite</span><input data-sf="page" value="${esc(n.page)}" placeholder="–" inputmode="numeric"></label>
       <label class="fld"><span class="k">Datum</span>${dateInput('data-sdate="date"', n.date, 'Datum')}</label>
@@ -1005,6 +1014,32 @@ SHEETS.note = () => {
     ${isQ && !S.sheet.isNew ? '<div class="chips"><button class="ch add" data-act="noteAnswer">+ Gedanke dazu</button></div>' : ''}
     ${S.sheet.isNew ? '' : '<button class="btn del" data-act="noteDelete">Löschen</button>'}`;
 };
+
+// Zitat oder Gedanke für die Kurzansicht wählen (pro Buch höchstens eines)
+const featuredNote = b => (b.featured && (b.notes || []).find(n => n.id === b.featured)) || null;
+const short40 = t => (t.length > 40 ? t.slice(0, 40).trim() + '…' : t);
+SHEETS.feat = () => {
+  const b = book(S.sheet.id);
+  const ns = [...(b.notes || [])].sort((x, y) => (parseInt(x.page, 10) || 1e9) - (parseInt(y.page, 10) || 1e9));
+  return `<div class="top">
+      <button class="ib" data-act="featBack" aria-label="Zurück">${icon('chevL')}</button><span class="ttl">Zitat oder Gedanke</span>
+      <button class="txtbtn b" data-act="closeSheet">Fertig</button>
+    </div>
+    <p class="p note-i">Erscheint in der Kurzansicht dieses Buches.</p>
+    ${ns.length ? `<button class="row left" data-act="featSet" data-id=""><span class="rowl">Keines</span>${!b.featured ? icon('check', 'sm') : ''}</button>
+    ${ns.map(n => `<button class="row left" data-act="featSet" data-id="${n.id}"><span class="rowl ${n.type === 'zitat' ? 'q' : 't'}">${n.type === 'zitat' ? `«${esc(short40(n.text))}»` : esc(short40(n.text))}${n.page ? ` <span class="small">S. ${esc(n.page)}</span>` : ''}</span>${b.featured === n.id ? icon('check', 'sm') : ''}</button>`).join('')}`
+    : '<p class="p">Noch keine Zitate oder Gedanken. Du fügst sie unter der Kurzansicht hinzu.</p>'}`;
+};
+
+// Cover: fotografieren oder ein Bild wählen. iOS gibt der App nur das gewählte Bild, nie die ganze Mediathek.
+SHEETS.cover = () => `<div class="top">
+      <span class="ib"></span><span class="ttl">Cover</span>
+      <button class="txtbtn b" data-act="closeSheet">Fertig</button>
+    </div>
+    <label class="row">${icon('camera', 'sm')}<span class="rowl">Foto aufnehmen</span><input type="file" accept="image/*" capture="environment" data-change="coverFile"></label>
+    <label class="row">${icon('photo', 'sm')}<span class="rowl">Bild auswählen (Fotos oder Dateien)</span><input type="file" accept="image/*" data-change="coverFile"></label>
+    ${draftCoverSrc() ? `<button class="row left" data-act="removeCover">${icon('x', 'sm')}<span class="rowl">Cover entfernen</span></button>` : ''}
+    <p class="small mt">Die App sieht nur das Bild, das du auswählst, nicht deine Fotomediathek. Ein Cover aus dem Internet speicherst du zuerst in Fotos oder Dateien.</p>`;
 
 SHEETS.eye = () => {
   const b = book(S.sheet.id);
@@ -1015,6 +1050,7 @@ SHEETS.eye = () => {
     </div>
     <p class="p note-i">Gilt nur für dieses Buch.</p>
     ${rel.map(([k, l]) => toggleRow(l, k, showField(b, k), 'eyeToggle')).join('')}
+    <button class="row" data-act="featPick"><span>Zitat oder Gedanke</span><span class="rowv">${esc(featuredNote(b) ? short40(featuredNote(b).text) : 'Keines')} ${icon('chevR')}</span></button>
     <div class="k mt">Zusätzlich</div>
     ${KURZ_EXTRA.map(([k, l]) => toggleRow(l, k, showField(b, k), 'eyeToggle')).join('')}
     ${Object.keys(b.show || {}).length ? '<div class="chips mt"><button class="ch" data-act="eyeReset">Wie in den Einstellungen</button></div>' : ''}`;
@@ -1054,7 +1090,8 @@ function openScanner() {
   ov.className = 'scan';
   ov.innerHTML = `<div class="top"><button class="txtbtn" data-act="scanClose">Abbrechen</button><span class="ttl">ISBN scannen</span><span class="ib"></span></div>
     <div class="vid"><video playsinline muted autoplay></video><div class="frame"></div><div class="msg" id="scanMsg">Barcode auf der Rückseite in den Rahmen halten</div></div>
-    <form id="isbnForm"><input id="isbnIn" inputmode="numeric" placeholder="oder ISBN eingeben" autocomplete="off" enterkeyhint="search"><button class="btn" type="submit">Suchen</button></form>`;
+    <form id="isbnForm"><input id="isbnIn" inputmode="numeric" placeholder="oder ISBN eingeben" autocomplete="off" enterkeyhint="search"><button class="btn" type="submit">Suchen</button></form>
+    ${S.draftNew ? '<button class="scan-manual" data-act="scanClose">Ohne ISBN von Hand erfassen</button>' : ''}`;
   document.body.appendChild(ov);
   ov.querySelector('form').addEventListener('submit', e => {
     e.preventDefault();
@@ -1154,6 +1191,8 @@ async function commitNote() {
   if (!n.text) return false;
   const i = b.notes.findIndex(x => x.id === n.id);
   if (i >= 0) b.notes[i] = n; else b.notes.push(n);
+  if (s.feat) b.featured = n.id;
+  else if (b.featured === n.id) b.featured = '';
   if (s.target !== 'draft') await saveBook(b);
   s.isNew = false;
   return true;
@@ -1269,7 +1308,19 @@ const ACT = {
   unfill: el => { unfill(el.dataset.k); rerender(); },
   unfillAll: () => { for (const k of Object.keys(S.filled)) unfill(k); rerender(); },
   scanClose: () => closeScanner(),
-  removeCover: () => { S.draftCover = { remove: true }; S.draft.coverUrl = ''; rerender(); },
+  coverPick: () => { S.sheet = { kind: 'cover' }; drawSheet(); },
+  noteFeat: () => { S.sheet.feat = !S.sheet.feat; drawSheet(); },
+  featPick: () => { S.sheet = { kind: 'feat', id: S.sheet.id }; drawSheet(); },
+  featBack: () => { S.sheet = { kind: 'eye', id: S.sheet.id }; drawSheet(); },
+  featSet: async el => {
+    const b = book(S.sheet.id);
+    b.featured = el.dataset.id;
+    await saveBook(b);
+    rerender();
+    S.sheet = { kind: 'eye', id: b.id };
+    drawSheet();
+  },
+  removeCover: () => { S.draftCover = { remove: true }; S.draft.coverUrl = ''; delete S.filled.cover; closeSheet(); rerender(); },
   cancelEdit: () => {
     if (S.draftCover && S.draftCover.url) URL.revokeObjectURL(S.draftCover.url);
     const wasNew = S.draftNew, id = S.draft && S.draft.id;
@@ -1309,7 +1360,7 @@ const ACT = {
     const b = target === 'draft' ? S.draft : book(target);
     const n = b.notes.find(x => x.id === el.dataset.id);
     if (!n) return;
-    S.sheet = { kind: 'note', target, isNew: false, note: structuredClone(n) };
+    S.sheet = { kind: 'note', target, isNew: false, note: structuredClone(n), feat: b.featured === n.id };
     drawSheet();
   },
   noteReply: el => { const n = S.sheet.note; n.replyTo = n.replyTo === el.dataset.id ? '' : el.dataset.id; drawSheet(); },
@@ -1325,6 +1376,7 @@ const ACT = {
     const b = noteTarget(), id = S.sheet.note.id;
     b.notes = b.notes.filter(x => x.id !== id);
     b.notes.forEach(x => { if (x.replyTo === id) x.replyTo = ''; });
+    if (b.featured === id) b.featured = '';
     if (S.sheet.target !== 'draft') await saveBook(b);
     closeSheet();
     rerender();
@@ -1453,6 +1505,8 @@ const CHANGE = {
       if (S.draftCover && S.draftCover.url) URL.revokeObjectURL(S.draftCover.url);
       S.draftCover = { blob, url: URL.createObjectURL(blob) };
       S.draft.coverUrl = '';
+      delete S.filled.cover;
+      closeSheet();
       rerender();
     } catch { alert('Das Bild konnte nicht gelesen werden.'); }
   },

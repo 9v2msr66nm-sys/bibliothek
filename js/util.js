@@ -101,6 +101,7 @@ export function emptyBook() {
     genre: '', themes: [], tags: [],
     notes: [],
     coverUrl: '',
+    featured: '',   // Zitat oder Gedanke für die Kurzansicht (ID)
     show: {}
   };
 }
