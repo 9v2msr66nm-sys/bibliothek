@@ -47,8 +47,16 @@ a { color: inherit; text-decoration: none; }
 .small { font-size: 11px; line-height: 1.5; }
 
 /* Cover */
-.cv { aspect-ratio: 2 / 3; border-radius: 2px; overflow: hidden; position: relative; display: block; }
-.cv img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cv { aspect-ratio: 2 / 3; border-radius: 2px; overflow: hidden; position: relative; display: block; container-type: inline-size; }
+.cv img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Leeres Cover: Titel und Name unten zentriert in Weiss, Grösse wächst mit dem Cover */
+.cvl { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 9cqw 10cqw; color: #fff; text-align: center;
+  display: flex; flex-direction: column; gap: 2.5cqw; }
+.cvl b { font-size: 10cqw; font-weight: 500; line-height: 1.2; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.cvl i { font-style: normal; font-size: 8cqw; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden; }
+.mini .cvl { display: none; }
 
 /* Bibliothek */
 .srch { display: flex; gap: 8px; align-items: center; margin: 0 0 16px; }
@@ -59,6 +67,22 @@ a { color: inherit; text-decoration: none; }
 .it { display: block; margin-bottom: 20px; }
 .it b { display: block; font-size: 16px; font-weight: 500; line-height: 1.3; }
 .it span { display: block; font-size: 13px; margin-top: 2px; }
+/* Regal */
+.shelfmode { display: flex; flex-direction: column; height: 100vh; height: 100svh; padding-bottom: 0; overflow: hidden; }
+.shelfmode #libList { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.shelf { flex: 1; min-height: 0; display: flex; align-items: center; position: relative;
+  overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; margin: 0 -16px;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.shelf::-webkit-scrollbar { display: none; }
+.shelf-sp { flex: 0 0 calc(50% - var(--slot, 80px) / 2); height: 1px; }
+.shelf-it { flex: 0 0 var(--slot, 80px); height: calc(var(--cw, 190px) * 1.5); position: relative; scroll-snap-align: center; }
+.shelf-it .cv { position: absolute; top: 0; left: 50%; width: var(--cw, 190px); margin-left: calc(var(--cw, 190px) / -2);
+  transform-origin: center; will-change: transform; backface-visibility: hidden; }
+.shelf-cap { text-align: center; min-height: 64px; padding-top: 8px; }
+.shelf-bar { position: relative; height: 1.5px; background: color-mix(in srgb, var(--fg) 18%, transparent);
+  margin: 18px 0 calc(22px + env(safe-area-inset-bottom)); }
+.shelf-bar span { position: absolute; top: 0; height: 100%; background: var(--fg); transition: left .15s; }
+
 .empty { min-height: 60vh; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 14px; text-align: center; }
 
 /* Kurzansicht */

@@ -36,8 +36,11 @@ const book = id => S.books.find(b => b.id === id);
 const coverSrc = b => S.urls.get(b.id) || b.coverUrl || '';
 const hasCover = b => !!coverSrc(b);
 
+/** Cover. Ohne Bild (oder wenn es nicht lädt): Pastellfläche mit Titel und Name unten in Weiss. */
 function coverHTML(b, src = coverSrc(b)) {
-  return `<span class="cv" style="background:${pastel(b)}">${src ? `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span>`;
+  const label = b.title
+    ? `<span class="cvl"><b>${esc(b.title)}</b>${b.author ? `<i>${esc(b.author)}</i>` : ''}</span>` : '';
+  return `<span class="cv" style="background:${pastel(b)}">${label}${src ? `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span>`;
 }
 function setCoverBlob(id, blob) {
   if (S.urls.has(id)) URL.revokeObjectURL(S.urls.get(id));
@@ -138,6 +141,12 @@ function visibleBooks() {
 function libList() {
   const list = visibleBooks();
   if (!list.length) return `<div class="empty"><div class="v">Nichts gefunden.</div></div>`;
+  if (S.settings.view === 'shelf') {
+    return `<div class="shelf" id="shelf"><span class="shelf-sp"></span>${list.map((b, i) =>
+      `<a class="shelf-it" href="#/buch/${b.id}" data-nav data-i="${i}" data-id="${b.id}" aria-label="${esc(b.title)}">${coverHTML(b)}</a>`).join('')}<span class="shelf-sp"></span></div>
+      <div class="shelf-cap" id="shelfCap" aria-live="polite"></div>
+      <div class="shelf-bar"><span id="shelfThumb"></span></div>`;
+  }
   if (S.settings.view === 'grid') {
     return `<div class="grid">${list.map(b =>
       `<a href="#/buch/${b.id}" data-nav aria-label="${esc(b.title)}">${coverHTML(b)}</a>`).join('')}</div>`;
@@ -152,7 +161,7 @@ VIEWS.lib = () => {
     <button class="ib" data-act="add" aria-label="Buch hinzufügen">${icon('plus')}</button>
     <span class="grp">
       <button class="ib" data-act="search" aria-label="Suchen">${icon('search')}</button>
-      <button class="ib" data-act="toggleView" aria-label="Ansicht wechseln, jetzt ${v === 'grid' ? 'Raster' : 'Liste'}">${icon(v === 'grid' ? 'grid' : 'list')}</button>
+      <button class="ib" data-act="toggleView" aria-label="Ansicht wechseln, jetzt ${VIEW_NAMES[v]}">${icon(VIEW_ICONS[v])}</button>
       <button class="ib" data-act="go" data-to="einstellungen" aria-label="Einstellungen">${icon('settings')}</button>
     </span></header>`;
   if (S.searchOpen) {
@@ -167,8 +176,63 @@ VIEWS.lib = () => {
   return h + `<div id="libList">${libList()}</div>`;
 };
 AFTER.lib = () => {
+  document.querySelector('.v-lib')?.classList.toggle('shelfmode', S.settings.view === 'shelf' && S.books.length > 0);
+  mountShelf();
   if (S.focusSearch) { S.focusSearch = false; document.getElementById('q')?.focus(); }
 };
+
+/* ---------- Regal: seitwärts blättern, mittleres Cover frontal ---------- */
+
+const VIEWS_ORDER = ['grid', 'list', 'shelf'];
+const VIEW_NAMES = { grid: 'Raster', list: 'Liste', shelf: 'Regal' };
+const VIEW_ICONS = { grid: 'grid', list: 'list', shelf: 'carousel' };
+
+function mountShelf() {
+  const sh = document.getElementById('shelf');
+  if (!sh) return;
+  const W = sh.clientWidth, H = sh.clientHeight || 420;
+  const cw = Math.min(W * 0.47, H * 0.56, 280);   // Breite des mittleren Covers
+  const slot = cw * 0.42;                         // Abstand zwischen zwei Covern
+  sh.style.setProperty('--cw', cw + 'px');
+  sh.style.setProperty('--slot', slot + 'px');
+  const items = [...sh.querySelectorAll('.shelf-it')];
+  const n = items.length;
+  const cap = document.getElementById('shelfCap');
+  const thumb = document.getElementById('shelfThumb');
+  let cur = -1, frame = 0;
+
+  function update() {
+    frame = 0;
+    const center = sh.scrollLeft + W / 2;
+    items.forEach(it => {
+      const d = (it.offsetLeft + slot / 2 - center) / slot;
+      const cv = it.firstElementChild;
+      if (Math.abs(d) > 7) { cv.style.visibility = 'hidden'; return; }
+      const a = Math.max(-1, Math.min(1, d));
+      // Sichtbare Position: erstes Nachbar-Cover 0.66 Coverbreiten neben der Mitte, weitere eng dahinter gestapelt
+      const x = Math.abs(d) <= 1 ? d * cw * 0.66 : Math.sign(d) * (cw * 0.66 + (Math.abs(d) - 1) * cw * 0.24);
+      cv.style.visibility = '';
+      cv.style.transform = `translateX(${x - d * slot}px) perspective(${cw * 3}px) translateZ(${-Math.abs(a) * cw * 0.5}px) rotateY(${-a * 62}deg)`;
+      it.style.zIndex = String(1000 - Math.round(Math.abs(d) * 10));
+    });
+    const idx = Math.max(0, Math.min(n - 1, Math.round(sh.scrollLeft / slot)));
+    if (idx !== cur) {
+      cur = idx;
+      S.shelfIdx = idx;
+      const b = book(items[idx].dataset.id);
+      cap.innerHTML = `<div class="btitle">${esc(b.title)}</div>${b.author ? `<div class="bname">${esc(b.author)}</div>` : ''}`;
+      const w = Math.max(6, 100 / n);
+      thumb.style.width = w + '%';
+      thumb.style.left = (n > 1 ? (idx / (n - 1)) * (100 - w) : 0) + '%';
+    }
+  }
+  sh.scrollLeft = Math.min(S.shelfIdx || 0, n - 1) * slot;
+  update();
+  sh.addEventListener('scroll', () => { if (!frame) frame = requestAnimationFrame(update); }, { passive: true });
+}
+window.addEventListener('resize', () => {
+  if (S.route.name === 'lib' && S.settings.view === 'shelf') mountShelf();
+});
 
 function angaben(b) {
   const a = [], sh = k => showField(b, k), r = lastRead(b);
@@ -703,7 +767,13 @@ const ACT = {
     rerender();
   },
   closeSearch: () => { S.searchOpen = false; S.search = ''; rerender(); },
-  toggleView: async () => { S.settings.view = S.settings.view === 'grid' ? 'list' : 'grid'; await saveSettings(); rerender(); },
+  toggleView: async () => {
+    const i = VIEWS_ORDER.indexOf(S.settings.view);
+    S.settings.view = VIEWS_ORDER[(i + 1) % VIEWS_ORDER.length];
+    await saveSettings();
+    window.scrollTo(0, 0);
+    render();
+  },
   toNotes: () => document.getElementById('notes')?.scrollIntoView({ behavior: 'smooth' }),
 
   // Bearbeiten
@@ -910,7 +980,17 @@ const CHANGE = {
 
 document.addEventListener('click', e => {
   const nav = e.target.closest('a[data-nav]');
-  if (nav) { e.preventDefault(); go(nav.getAttribute('href').replace(/^#\//, '')); return; }
+  if (nav) {
+    e.preventDefault();
+    // Im Regal: ein seitliches Cover zuerst in die Mitte holen
+    if (nav.classList.contains('shelf-it') && +nav.dataset.i !== S.shelfIdx) {
+      const sh = nav.parentElement;
+      sh.scrollTo({ left: +nav.dataset.i * parseFloat(sh.style.getPropertyValue('--slot')), behavior: 'smooth' });
+      return;
+    }
+    go(nav.getAttribute('href').replace(/^#\//, ''));
+    return;
+  }
   const wrap = e.target.classList && e.target.classList.contains('sheet-wrap');
   if (wrap) { closeSheet(); return; }
   const el = e.target.closest('[data-act]');
@@ -922,7 +1002,7 @@ function onField(e) {
   if (el.id === 'q') {
     S.search = el.value;
     const l = document.getElementById('libList');
-    if (l) l.innerHTML = libList();
+    if (l) { S.shelfIdx = 0; l.innerHTML = libList(); mountShelf(); }
     return;
   }
   if (el.dataset.f && S.draft) setPath(S.draft, el.dataset.f, el.value);
