@@ -1,7 +1,7 @@
 import { db } from './db.js';
 import { icon, stars } from './icons.js';
 import { esc, monthYear, fullDate, dateRange, todayISO, uid, pastel, cmp, emptyBook, normalize } from './util.js';
-import { lookupISBN, findCover, normISBN, validISBN, themesFrom, KEYS as LOOKUP_KEYS } from './lookup.js';
+import { lookupISBN, findCover, normISBN, validISBN, matchTerms, coverSource, KEYS as LOOKUP_KEYS } from './lookup.js';
 import { readFileText, parseCSV, FIELDS, autoMap, buildBooks, repeatedDate, dupKey } from './import.js';
 import { makeBackup, readBackup, restoreBackup } from './backup.js';
 import { createScanner } from './scan.js';
@@ -16,7 +16,8 @@ const DEFAULTS = {
   theme: 'auto', font: 'helvetica', view: 'grid',
   sort: { by: 'title', dir: 'asc' },
   kurz: { readDate: true, rating: true, startDate: true, page: true, wishSince: true, recommended: true },  // + weitere, siehe KURZ_EXTRA
-  themes: ['Queer', 'Feministisch', 'Trans', 'Migration', 'Klasse', 'Behinderung', 'Körper', 'Familie', 'Erinnerung', 'Natur', 'Schweiz']
+  themes: ['Queer', 'Feministisch', 'Trans', 'Migration', 'Klasse', 'Behinderung', 'Körper', 'Familie', 'Erinnerung', 'Natur', 'Schweiz'],
+  themeAlias: {}
 };
 // Angaben der Kurzansicht: [Schlüssel, Bezeichnung, Status]
 const KURZ = [
@@ -49,7 +50,7 @@ const S = {
   route: { name: 'lib', p: '' }, anim: '', stack: [], scroll: {}, keep: false,
   search: '', searchOpen: false, filter: emptyFilter(), sortOpen: false, themesOpen: false,
   draft: null, draftKey: null, draftNew: false, draftCover: null,
-  sheet: null, imp: null, enrich: null, scanner: null
+  sheet: null, imp: null, enrich: null, scanner: null, filled: {}
 };
 
 const book = id => S.books.find(b => b.id === id);
@@ -365,9 +366,9 @@ VIEWS.kurz = r => {
   return `<section class="hero">
     <header class="top">
       <button class="ib" data-act="back" data-to="" aria-label="Zurück">${icon('chevL')}</button>
-      <button class="ib" data-act="go" data-to="buch/${b.id}/bearbeiten" aria-label="Bearbeiten">${icon('pencil')}</button>
+      <button class="ib" data-act="eye" aria-label="Angaben der Kurzansicht wählen">${icon('eye')}</button>
     </header>
-    <div class="cvw">${coverHTML(b)}</div>
+    <button class="cvw" data-act="go" data-to="buch/${b.id}/details" aria-label="Details">${coverHTML(b)}</button>
     <div class="btitle">${esc(b.title)}</div>
     ${b.author ? `<div class="bname">${esc(b.author)}</div>` : ''}
     <div class="bx">${angaben(b).map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${v}</div></div>`).join('')}</div>
@@ -430,7 +431,7 @@ VIEWS.details = r => {
   const cell = ([k, v]) => `<div><div class="k">${k}</div><div class="v">${v}</div></div>`;
   return `<header class="top">
       <button class="ib" data-act="back" data-to="buch/${b.id}" aria-label="Zurück">${icon('chevL')}</button>
-      <button class="ib" data-act="eye" aria-label="Angaben der Kurzansicht">${icon('eye')}</button>
+      <button class="ib" data-act="go" data-to="buch/${b.id}/bearbeiten" aria-label="Bearbeiten">${icon('pencil')}</button>
     </header>
     <div class="dt">${esc(b.title)}</div>
     ${b.subtitle ? `<div class="ds">${esc(b.subtitle)}</div>` : ''}
@@ -454,9 +455,47 @@ function ensureDraft(r) {
   if (!S.draft.reads.length) S.draft.reads = [{ start: '', end: '' }];
   S.draftKey = r.p;
   S.fillMsg = '';
+  S.filled = {};
   S.draftCover = null;
   return true;
 }
+/* Ergänzte Angaben: salbeigrün markiert, mit Quelle, einzeln oder alle verwerfbar */
+const FILL_LABELS = {
+  title: 'Titel', subtitle: 'Untertitel', author: 'Geschrieben von', translator: 'Übersetzt von',
+  editor: 'Herausgegeben von', narrator: 'Gelesen von', publisher: 'Verlag', year: 'Erschienen', pages: 'Seiten',
+  language: 'Sprache', originalLanguage: 'Originalsprache', originalTitle: 'Originaltitel', series: 'Reihe',
+  volume: 'Band', edition: 'Ausgabe', genre: 'Genre', themes: 'Themen', tags: 'Tags', cover: 'Cover'
+};
+/** Quelle als Link, der im Webbrowser öffnet */
+const srcLink = f => (/^https:\/\//.test(f.url || '')
+  ? `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(f.src)}</a>` : esc(f.src));
+function fillTag(k) {
+  const f = S.filled[k];
+  return f ? `<span class="ftag">${srcLink(f)}<button type="button" data-act="unfill" data-k="${k}" aria-label="${FILL_LABELS[k]} verwerfen">${icon('x', 'xs')}</button></span>` : '';
+}
+function unfill(k) {
+  const f = S.filled[k];
+  if (!f) return;
+  if (k === 'cover') {
+    if (S.draftCover && S.draftCover.url && S.draftCover !== f.oldCover) URL.revokeObjectURL(S.draftCover.url);
+    S.draftCover = f.oldCover;
+    S.draft.coverUrl = f.oldUrl;
+  } else S.draft[k] = Array.isArray(f.old) ? [...f.old] : f.old;
+  delete S.filled[k];
+}
+function fillSummary() {
+  const ks = Object.keys(S.filled);
+  if (!ks.length) return '';
+  return `<div class="fillsum"><b>Ergänzt:</b> ${ks.map(k => `${FILL_LABELS[k]} (${srcLink(S.filled[k])})`).join(', ')}
+    <button type="button" data-act="unfillAll">Alle verwerfen</button></div>`;
+}
+
+/** Nach dem Bearbeiten zurück auf die Seite, von der man kam (Details oder Kurzansicht). */
+function editReturn(id) {
+  const prev = S.stack[S.stack.length - 1];
+  return prev === `buch/${id}` || prev === `buch/${id}/details` ? prev : `buch/${id}/details`;
+}
+
 function draftCoverSrc() {
   const c = S.draftCover;
   if (c && c.remove) return '';
@@ -464,9 +503,10 @@ function draftCoverSrc() {
   return coverSrc(S.draft);
 }
 
-const fInput = (label, f, o = {}) => `<label class="fld"><span class="k">${label}</span><input data-f="${f}" value="${esc(getPath(S.draft, f))}" placeholder="–" autocomplete="off"${o.num ? ' inputmode="numeric"' : ''}${o.dec ? ' inputmode="decimal"' : ''}${o.words ? ' autocapitalize="words"' : ''}></label>`;
+const fInput = (label, f, o = {}) => `<label class="fld${S.filled[f] ? ' filled' : ''}"><span class="k">${label}${fillTag(f)}</span><input data-f="${f}" value="${esc(getPath(S.draft, f))}" placeholder="–" autocomplete="off"${o.num ? ' inputmode="numeric"' : ''}${o.dec ? ' inputmode="decimal"' : ''}${o.words ? ' autocapitalize="words"' : ''}></label>`;
 const fDate = (label, f) => { const v = getPath(S.draft, f); return `<label class="fld date"><span class="k">${label}</span><span class="v">${v ? fullDate(v) : '–'}</span><input type="date" data-f="${f}" value="${esc(v)}" aria-label="${label}"></label>`; };
 const pair = (a, b) => `<div class="pair">${a}${b}</div>`;
+const fbox = (k, html) => (S.filled[k] ? `<div class="filledbox">${html}</div>` : html);
 function chips(f, opts, { toggle = false, multi = false, add = '' } = {}) {
   const cur = S.draft[f];
   return `<div class="chips">${opts.map(([v, l]) => {
@@ -485,11 +525,14 @@ VIEWS.edit = r => {
       <button class="txtbtn b" data-act="saveEdit">Sichern</button>
     </header>
     <div class="ecv">
-      <label class="cvbox" aria-label="Cover fotografieren oder wählen">${coverHTML(d, src)}<span class="cam">${icon('camera')}</span><input type="file" accept="image/*" data-change="coverFile"></label>
+      <label class="cvbox${S.filled.cover ? ' filled' : ''}" aria-label="Cover fotografieren oder wählen">${coverHTML(d, src)}<span class="cam">${icon('camera')}</span><input type="file" accept="image/*" data-change="coverFile"></label>
       <div class="ecv-side">
-        <button class="lnk" data-act="scan">${icon('barcode')} ISBN scannen</button>
-        ${!S.draftNew && validISBN(normISBN(d.isbn)) ? `<button class="lnk" data-act="fillDraft">${icon('search')} ${S.fillMsg || 'Angaben ergänzen'}</button>` : ''}
-        ${src ? '<button class="lnk" data-act="removeCover">Cover entfernen</button>' : ''}
+        ${fillSummary()}
+        <div class="ecv-links">
+          <button class="lnk" data-act="scan">${icon('barcode')} ISBN scannen</button>
+          ${!S.draftNew && validISBN(normISBN(d.isbn)) ? `<button class="lnk" data-act="fillDraft">${icon('search')} ${S.fillMsg || 'Angaben ergänzen'}</button>` : ''}
+          ${src ? '<button class="lnk" data-act="removeCover">Cover entfernen</button>' : ''}
+        </div>
       </div>
     </div>
 
@@ -506,7 +549,7 @@ VIEWS.edit = r => {
     ${fInput('Originaltitel', 'originalTitle')}
     <div class="k">Format</div>
     ${chips('format', [['Buch', 'Buch'], ['E-Book', 'E-Book'], ['Hörbuch', 'Hörbuch']])}
-    ${d.format === 'Buch' ? `<div class="k">Ausgabe</div>${chips('edition', [['Taschenbuch', 'Taschenbuch'], ['Hardcover', 'Hardcover']], { toggle: true })}` : ''}
+    ${d.format === 'Buch' ? fbox('edition', `<div class="k">Ausgabe${fillTag('edition')}</div>${chips('edition', [['Taschenbuch', 'Taschenbuch'], ['Hardcover', 'Hardcover']], { toggle: true })}`) : ''}
     ${d.format === 'Hörbuch' ? pair(fInput('Gelesen von', 'narrator', { words: 1 }), fInput('Dauer', 'duration')) : ''}
 
     <div class="sec">Lesen</div>
@@ -530,12 +573,9 @@ VIEWS.edit = r => {
     ${pair(fInput('Name der Reihe', 'series'), fInput('Band', 'volume', { num: 1 }))}
 
     <div class="sec">Einordnung</div>
-    <div class="k">Genre</div>
-    ${chips('genre', GENRES.map(g => [g, g]), { toggle: true })}
-    <div class="k">Themen</div>
-    ${chips('themes', themes.map(t => [t, t]), { multi: true, add: '<button class="ch add" data-act="newTheme">+ Neues Thema</button>' })}
-    <div class="k">Tags</div>
-    ${chips('tags', tags.map(t => [t, t]), { multi: true, add: '<button class="ch add" data-act="newTag">+ Neuer Tag</button>' })}
+    ${fbox('genre', `<div class="k">Genre${fillTag('genre')}</div>${chips('genre', GENRES.map(g => [g, g]), { toggle: true })}`)}
+    ${fbox('themes', `<div class="k">Themen${fillTag('themes')}</div>${chips('themes', themes.map(t => [t, t]), { multi: true, add: '<button class="ch add" data-act="newTheme">+ Neues Thema</button>' })}`)}
+    ${fbox('tags', `<div class="k">Tags${fillTag('tags')}</div>${chips('tags', tags.map(t => [t, t]), { multi: true, add: '<button class="ch add" data-act="newTag">+ Neuer Tag</button>' })}`)}
 
     <div class="sec">Zitate und Gedanken</div>
     ${notesHTML(d)}
@@ -628,7 +668,6 @@ VIEWS.stats = () => {
   const shortest = [...withPages].sort((a, b) => pages(a) - pages(b))[0];
   const days = B.flatMap(b => (b.reads || []).filter(r => r.start && r.end)
     .map(r => Math.round((new Date(r.end) - new Date(r.start)) / 864e5) + 1)).filter(d => d > 0);
-  const spent = B.reduce((s, b) => s + (parseFloat(String(b.price).replace(',', '.')) || 0), 0);
   const notes = B.flatMap(b => b.notes || []);
 
   const tile = (n, label) => `<div class="tile"><div class="tn">${n}</div><div class="k">${label}</div></div>`;
@@ -637,17 +676,18 @@ VIEWS.stats = () => {
     tile(num(read.length), 'Gelesen'),
     tile(num(B.filter(b => b.status === 'lesen').length), 'Am Lesen'),
     tile(num(B.filter(b => b.status === 'wunsch').length), 'Wunschliste'),
-    tile(num(authors.size), 'Verschiedene Autor:innen'),
+    tile(num(authors.size), 'Autor:innen'),
     tile(num(read.reduce((s, b) => s + pages(b), 0)), 'Seiten gelesen'),
-    tile(num(doneThisYear.length), `Gelesen ${year}`),
+    tile(num(doneThisYear.length), `Bücher ${year}`),
     tile(num(doneThisYear.reduce((s, b) => s + pages(b), 0)), `Seiten ${year}`),
-    withPages.length ? tile(num(Math.round(withPages.reduce((s, b) => s + pages(b), 0) / withPages.length)), 'Seiten pro Buch') : '',
-    rated.length ? tile(num(rated.reduce((s, b) => s + b.rating, 0) / rated.length) + ' ★', `Bewertung im Schnitt (${rated.length})`) : '',
-    days.length ? tile(num(Math.round(days.reduce((s, d) => s + d, 0) / days.length)), 'Tage pro Buch') : '',
+    withPages.length ? tile(num(Math.round(withPages.reduce((s, b) => s + pages(b), 0) / withPages.length)), '⌀ Seiten pro Buch') : '',
+    rated.length ? tile(num(rated.reduce((s, b) => s + b.rating, 0) / rated.length) + ' ★', '⌀ Bewertung') : '',
+    days.length ? tile(num(Math.round(days.reduce((s, d) => s + d, 0) / days.length)), '⌀ Tage pro Buch') : '',
     tile(num(B.filter(b => b.translator || b.originalLanguage).length), 'Übersetzt'),
+    tile(num(B.filter(b => b.origin === 'ausgeliehen').length), 'Ausgeliehen'),
+    tile(num(B.filter(b => b.lentTo && !b.lentBack).length), 'Verliehen'),
     notes.length ? tile(num(notes.filter(n => n.type === 'zitat').length), 'Zitate') : '',
-    notes.length ? tile(num(notes.filter(n => n.type === 'gedanke').length), 'Gedanken') : '',
-    spent ? tile(new Intl.NumberFormat('de-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(spent), 'Für Bücher ausgegeben') : ''
+    notes.length ? tile(num(notes.filter(n => n.type === 'gedanke').length), 'Gedanken') : ''
   ].join('');
 
   // Verteilungen als schmale schwarze Balken
@@ -727,19 +767,48 @@ VIEWS.import = () => {
 
 /**
  * Übernimmt gefundene Angaben in ein Buch. Ohne «all» werden nur leere Felder gefüllt.
- * Themen kommen nur dazu, wenn das Buch noch keine hat. Ergebnis: Anzahl ergänzter Felder.
+ * Themen und Tags kommen nur dazu, wenn das Buch noch keine hat.
+ * Die Schlagwörter werden am Buch gemerkt, damit neue Themen später ohne Internet erkannt werden.
+ * Ergebnis: Liste der Änderungen [{ k, old, src }].
  */
 function fillFromLookup(b, res, all = false) {
-  let n = 0;
+  const ch = [];
   for (const k of LOOKUP_KEYS) {
     const v = res.data[k];
-    if (v && (all || !b[k]) && b[k] !== v) { b[k] = v; n++; }
+    if (v && (all || !b[k]) && b[k] !== v) { ch.push({ k, old: b[k], src: res.src[k], url: (res.links || {})[res.src[k]] }); b[k] = v; }
   }
+  if (res.keywords && res.keywords.length) b.keywords = res.keywords;
+  const kwSrc = `Schlagwörter ${res.keywordsSrc || ''}`.trim();
+  const kwUrl = (res.links || {})[(res.keywordsSrc || '').split(', ')[0]];
   if (!b.themes.length) {
-    const t = themesFrom(res.keywords, S.settings.themes);
-    if (t.length) { b.themes = t; n++; }
+    const t = matchTerms(res.keywords, S.settings.themes, S.settings.themeAlias);
+    if (t.length) { ch.push({ k: 'themes', old: [], src: kwSrc, url: kwUrl }); b.themes = t; }
   }
-  return n;
+  if (!b.tags.length) {
+    const t = matchTerms(res.keywords, allTags());
+    if (t.length) { ch.push({ k: 'tags', old: [], src: kwSrc, url: kwUrl }); b.tags = t; }
+  }
+  return ch;
+}
+
+/** Merkt sich im Bearbeiten, welche Felder ergänzt wurden (für Markierung und Verwerfen). */
+function markFilled(changes) {
+  for (const c of changes) if (!S.filled[c.k]) S.filled[c.k] = { old: c.old, src: c.src, url: c.url };
+}
+function markCover(c) {
+  if (!S.filled.cover) S.filled.cover = { src: coverSource(c.from || ''), url: c.from, oldUrl: S.draft.coverUrl, oldCover: S.draftCover };
+  if (c.blob) S.draftCover = { blob: c.blob, url: URL.createObjectURL(c.blob) };
+  else { S.draft.coverUrl = c.url; S.draftCover = null; }
+}
+
+/** Bücher, zu deren gemerkten Schlagwörtern ein (neues) Thema passt – und anbieten, es zu ergänzen. */
+async function offerTheme(t) {
+  const hits = S.books.filter(b => !b.themes.includes(t) && b.keywords && b.keywords.length
+    && matchTerms(b.keywords, [t], S.settings.themeAlias).length);
+  if (!hits.length) return;
+  const names = hits.slice(0, 5).map(b => `«${b.title}»`).join(', ') + (hits.length > 5 ? ` und ${hits.length - 5} weitere` : '');
+  if (!confirm(`«${t}» passt laut Schlagwörtern zu ${hits.length} ${hits.length === 1 ? 'Buch' : 'Büchern'}: ${names}.\nThema dort ergänzen?`)) return;
+  for (const b of hits) { b.themes.push(t); await saveBook(b); }
 }
 
 function enrichText() {
@@ -759,7 +828,7 @@ async function enrich(ids) {
   for (const b of todo) {
     try {
       const res = await lookupISBN(b.isbn);
-      if (res && fillFromLookup(b, res)) S.enrich.filled++;
+      if (res && fillFromLookup(b, res).length) S.enrich.filled++;
       if (!hasCover(b)) {
         const c = await findCover(b.isbn, res && res.covers);
         if (c && c.blob) { await db.putCover(b.id, c.blob); setCoverBlob(b.id, c.blob); S.enrich.found++; }
@@ -887,12 +956,11 @@ async function handleISBN(raw) {
     setTimeout(() => { closeScanner(); rerender(); }, 1600);
     return;
   }
-  fillFromLookup(d, res, S.draftNew);
+  markFilled(fillFromLookup(d, res, S.draftNew));
   if (!draftCoverSrc()) {
     scanMsg('Cover wird gesucht …');
     const c = await findCover(isbn, res.covers);
-    if (c && c.blob) S.draftCover = { blob: c.blob, url: URL.createObjectURL(c.blob) };
-    else if (c && c.url) { d.coverUrl = c.url; S.draftCover = null; }
+    if (c) markCover(c);
   }
   closeScanner();
   rerender();
@@ -1016,6 +1084,7 @@ const ACT = {
     if (!t) return;
     if (!S.settings.themes.includes(t)) { S.settings.themes.push(t); await saveSettings(); }
     if (S.draft && S.route.name === 'edit' && !S.draft.themes.includes(t)) S.draft.themes.push(t);
+    if (S.route.name === 'themes') await offerTheme(t);
     rerender();
   },
   newTag: () => {
@@ -1030,22 +1099,25 @@ const ACT = {
     rerender();
     const res = await lookupISBN(normISBN(d.isbn));
     if (S.draft !== d) return;
-    let n = res ? fillFromLookup(d, res) : 0;
+    const ch = res ? fillFromLookup(d, res) : [];
+    markFilled(ch);
+    let n = ch.length;
     if (!draftCoverSrc()) {
       const c = await findCover(normISBN(d.isbn), res && res.covers);
-      if (c && c.blob) { S.draftCover = { blob: c.blob, url: URL.createObjectURL(c.blob) }; n++; }
-      else if (c && c.url) { d.coverUrl = c.url; n++; }
+      if (c) { markCover(c); n++; }
     }
-    S.fillMsg = !res && !n ? 'Nichts gefunden' : n ? `${n} ${n === 1 ? 'Angabe' : 'Angaben'} ergänzt` : 'Alles schon ausgefüllt';
+    S.fillMsg = !res && !n ? 'Nichts gefunden' : n ? 'Angaben ergänzen' : 'Alles schon ausgefüllt';
     rerender();
   },
+  unfill: el => { unfill(el.dataset.k); rerender(); },
+  unfillAll: () => { for (const k of Object.keys(S.filled)) unfill(k); rerender(); },
   scanClose: () => closeScanner(),
   removeCover: () => { S.draftCover = { remove: true }; S.draft.coverUrl = ''; rerender(); },
   cancelEdit: () => {
     if (S.draftCover && S.draftCover.url) URL.revokeObjectURL(S.draftCover.url);
     const wasNew = S.draftNew, id = S.draft && S.draft.id;
-    S.draft = null; S.draftKey = null; S.draftCover = null;
-    back(wasNew ? '' : 'buch/' + id);
+    S.draft = null; S.draftKey = null; S.draftCover = null; S.filled = {};
+    back(wasNew ? '' : editReturn(id));
   },
   saveEdit: async () => {
     const d = S.draft;
@@ -1059,9 +1131,9 @@ const ACT = {
     else if (c && c.blob) { await db.putCover(d.id, c.blob); setCoverBlob(d.id, c.blob); URL.revokeObjectURL(c.url); }
     await saveBook(d);
     const wasNew = S.draftNew;
-    S.draft = null; S.draftKey = null; S.draftCover = null;
+    S.draft = null; S.draftKey = null; S.draftCover = null; S.filled = {};
     if (wasNew) { S.anim = 'fwd'; location.replace('#/buch/' + d.id); }
-    else back('buch/' + d.id);
+    else back(editReturn(d.id));
   },
   deleteBook: async () => {
     const d = S.draft;
@@ -1109,9 +1181,10 @@ const ACT = {
     b.show = { ...(b.show || {}), [k]: !showField(b, k) };
     if (b.show[k] === S.settings.kurz[k]) delete b.show[k];
     await saveBook(b);
+    rerender();
     drawSheet();
   },
-  eyeReset: async () => { const b = book(S.sheet.id); b.show = {}; await saveBook(b); drawSheet(); },
+  eyeReset: async () => { const b = book(S.sheet.id); b.show = {}; await saveBook(b); rerender(); drawSheet(); },
 
   // Einstellungen
   set: async el => { S.settings[el.dataset.f] = el.dataset.v; await saveSettings(); rerender(); },
@@ -1120,8 +1193,13 @@ const ACT = {
     const old = el.dataset.v, t = (prompt('Thema umbenennen', old) || '').trim();
     if (!t || t === old) return;
     S.settings.themes = S.settings.themes.map(x => (x === old ? t : x)).filter((x, i, a) => a.indexOf(x) === i);
+    // Die eingebaute Erkennung des alten Namens gilt weiter für den neuen
+    const alias = S.settings.themeAlias;
+    alias[t] = alias[old] || old;
+    delete alias[old];
     await saveSettings();
     for (const b of S.books) if (b.themes.includes(old)) { b.themes = [...new Set(b.themes.map(x => (x === old ? t : x)))]; await saveBook(b); }
+    await offerTheme(t);
     rerender();
   },
   delTheme: async el => {
@@ -1292,7 +1370,8 @@ async function load() {
   S.settings = {
     ...structuredClone(DEFAULTS), ...saved,
     kurz: { ...DEFAULTS.kurz, ...(saved.kurz || {}) },
-    sort: { ...DEFAULTS.sort, ...(saved.sort || {}) }
+    sort: { ...DEFAULTS.sort, ...(saved.sort || {}) },
+    themeAlias: { ...(saved.themeAlias || {}) }
   };
   applyLook();
   S.books = (await db.allBooks()).map(normalize);

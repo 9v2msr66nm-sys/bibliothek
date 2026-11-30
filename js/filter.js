@@ -42,7 +42,7 @@ export function applyFilter(books, f) {
   return books.filter(b => {
     if (f.status && b.status !== f.status) return false;
     if (f.genres.length && !f.genres.includes(b.genre)) return false;          // eines reicht
-    if (f.themes.length && !f.themes.every(t => b.themes.includes(t))) return false; // alle nötig
+    if (f.themes.length && !f.themes.some(t => b.themes.includes(t))) return false;  // eines reicht
     if (f.ratings.length && !f.ratings.includes(b.rating)) return false;      // ohne Bewertung fällt weg
     for (const [k, , vals] of MORE) {
       if (f[k].length && !vals(b).some(v => f[k].includes(v))) return false;

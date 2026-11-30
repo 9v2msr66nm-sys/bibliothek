@@ -70,6 +70,9 @@ async function fromDNB(isbn) {
     sub: [...df.getElementsByTagNameNS('*', 'subfield')].map(s => [s.getAttribute('code'), s.textContent.trim()])
   }));
   if (!fields.length) return null;
+  // Katalogeintrag zum Öffnen im Browser (DNB-Nummer aus Feld 001)
+  const idn = [...doc.getElementsByTagNameNS('*', 'controlfield')].find(c => c.getAttribute('tag') === '001');
+  const link = idn ? `https://d-nb.info/${idn.textContent.trim()}` : `https://portal.dnb.de/opac.htm?method=simpleSearch&query=${isbn}`;
   const all = tag => fields.filter(f => f.tag === tag);
   const sf = (f, c) => (f && f.sub.find(s => s[0] === c) || [])[1] || '';
   const first = (tag, c) => sf(all(tag)[0], c);
@@ -80,6 +83,7 @@ async function fromDNB(isbn) {
     .map(f => flip(tidy(sf(f, 'a')))))].join(', ');
 
   const out = {
+    link,
     title: tidy(first('245', 'a')),
     subtitle: tidy(first('245', 'b')),
     author: names('aut'),
@@ -146,6 +150,7 @@ async function fromGoogle(isbn) {
     language: LANG[v.language] || '',
     genre: mapGenre((v.categories || []).join(' ')),
     keywords: v.categories || [],
+    link: v.infoLink || v.canonicalVolumeLink || '',
     cover: img ? img.replace('http:', 'https:').replace('&edge=curl', '') : ''
   };
 }
@@ -159,7 +164,8 @@ async function fromOpenLibrary(isbn) {
     author: (v.authors || []).map(a => a.name).join(', '),
     publisher: (v.publishers || []).map(p => p.name).join(', '),
     year: year(v.publish_date),
-    pages: v.number_of_pages ? String(v.number_of_pages) : ''
+    pages: v.number_of_pages ? String(v.number_of_pages) : '',
+    link: v.url || `https://openlibrary.org/isbn/${isbn}`
   };
 }
 
@@ -171,15 +177,27 @@ export async function lookupISBN(isbn) {
   const [dnb, gb, ol] = await Promise.all([fromDNB(isbn), fromGoogle(isbn), fromOpenLibrary(isbn)]);
   const srcs = [dnb, gb, ol].filter(Boolean);
   if (!srcs.length) return null;
-  const data = {};
+  const named = [[dnb, 'DNB'], [gb, 'Google Books'], [ol, 'Open Library']].filter(x => x[0]);
+  const data = {}, src = {};
   for (const k of KEYS) {
-    const hit = srcs.find(s => s[k]);
-    if (hit) data[k] = hit[k];
+    const hit = named.find(([s]) => s[k]);
+    if (hit) { data[k] = hit[0][k]; src[k] = hit[1]; }
   }
-  const keywords = srcs.flatMap(s => s.keywords || []);
+  const withKw = named.filter(([s]) => s.keywords && s.keywords.length);
+  const keywords = withKw.flatMap(([s]) => s.keywords);
+  const keywordsSrc = withKw.map(x => x[1]).join(', ');
+  const links = Object.fromEntries(named.filter(([s]) => s.link).map(([s, n]) => [n, s.link]));
   const covers = coverCandidates(isbn);
   if (gb && gb.cover) covers.push(gb.cover);
-  return { data, keywords, covers };
+  return { data, src, links, keywords, keywordsSrc, covers };
+}
+
+/** Name der Quelle eines Covers */
+export function coverSource(url) {
+  if (/amazon/.test(url)) return 'Amazon';
+  if (/openlibrary/.test(url)) return 'Open Library';
+  if (/google/.test(url)) return 'Google Books';
+  return 'Internet';
 }
 
 /* ---------- Themen aus Schlagwörtern ---------- */
@@ -197,10 +215,25 @@ const THEME_RULES = {
   'Schweiz': /schweiz|zürich|\bbern\b|basel|genf|luzern|wallis|graubünden|tessin|mundart/i
 };
 
-/** Wählt aus den vorhandenen Themen diejenigen, die zu den Schlagwörtern passen. */
-export function themesFrom(keywords, available) {
-  const text = (keywords || []).join(' ; ');
-  return available.filter(t => THEME_RULES[t] && THEME_RULES[t].test(text));
+// Preise und Werbung sind keine Themen (z. B. «Schweizer Buchpreis» ist nicht «Schweiz»)
+const PRIZE = /preis|award|prize|shortlist|longlist|nominier|bestseller/i;
+const nameRe = n => new RegExp('(?:^|[^\\p{L}])' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
+
+/**
+ * Wählt aus den Namen (Themen oder Tags) diejenigen, die zu den Schlagwörtern passen:
+ * über die eingebauten Regeln der Startliste (auch nach dem Umbenennen, via «alias»)
+ * und über den Namen selbst, sodass auch neue Themen und Tags erkannt werden.
+ */
+export function matchTerms(keywords, names, alias = {}) {
+  const kw = keywords || [];
+  const all = kw.join(' ; ');
+  const topical = kw.filter(k => !PRIZE.test(k)).join(' ; ');
+  return names.filter(n => {
+    if (!n || n.length < 3) return false;
+    const rule = THEME_RULES[alias[n] || n];
+    if (rule && rule.test(topical)) return true;
+    return nameRe(n).test(PRIZE.test(n) ? all : topical);
+  });
 }
 
 /** ISBN-13 (978…) in die alte 10-stellige Form umwandeln */
@@ -247,10 +280,10 @@ export async function findCover(isbn, candidates) {
       const r = await fetchT(url, { mode: 'cors' });
       if (!r.ok) continue;
       const b = await r.blob();
-      if (b.size > 1500 && b.type.startsWith('image')) return { blob: b };
+      if (b.size > 1500 && b.type.startsWith('image')) return { blob: b, from: url };
       continue;
     } catch { /* Quelle erlaubt kein Speichern – als Bild prüfen */ }
-    if (await imageLoads(url)) return { url };
+    if (await imageLoads(url)) return { url, from: url };
   }
   return null;
 }

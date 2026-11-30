@@ -115,7 +115,7 @@ a { color: inherit; text-decoration: none; }
 /* Kurzansicht */
 .hero { min-height: 100vh; min-height: 100svh; display: flex; flex-direction: column; text-align: center; }
 .hero .top { position: relative; }
-.hero .cvw { display: flex; justify-content: center; margin: 14px 0 30px; }
+.hero .cvw { display: flex; justify-content: center; margin: 14px auto 30px; }
 .hero .cvw .cv { width: min(50vw, 230px); }
 .btitle { font-size: 16px; font-weight: 500; line-height: 1.3; padding: 0 12px; }
 .bname { font-size: 13px; margin-top: 8px; }
@@ -158,12 +158,30 @@ input::placeholder, textarea::placeholder { color: var(--fg); opacity: 1; }
 .readrow { display: grid; grid-template-columns: 1fr 1fr 28px; gap: 14px; align-items: start; }
 .readrow .ib { width: 28px; height: 28px; }
 .ecv { display: flex; gap: 16px; align-items: flex-end; margin: 6px 0 0; }
-.ecv .cvbox { position: relative; width: 84px; flex: none; }
+.ecv .cvbox { position: relative; width: 84px; flex: none; align-self: flex-start; }
 .ecv .cvbox input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
 .cam { position: absolute; right: 5px; bottom: 5px; width: 26px; height: 26px; border-radius: 50%;
   background: #000; color: #fff; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .cam .ic { width: 15px; height: 15px; }
-.ecv-side { display: flex; flex-direction: column; gap: 10px; padding-bottom: 4px; }
+.ecv { align-items: stretch; }
+.ecv-side { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; padding-bottom: 4px; }
+.ecv-links { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+
+/* Ergänzte Angaben: salbeigrün, mit Quelle */
+:root { --sage: #CDD9C5; }
+.fld.filled, .filledbox { background: var(--sage); color: #000; border-radius: 6px; padding: 7px 9px 8px; }
+.filledbox { margin-bottom: 18px; }
+.filledbox .chips { margin-bottom: 0; }
+.filledbox .ch { border-color: #000; }
+.filledbox .ch.on { background: #000; color: var(--sage); }
+.ftag { display: inline-flex; align-items: center; gap: 1px; margin-left: 7px; font-weight: 400; text-transform: none; letter-spacing: 0; }
+.ftag button { display: inline-flex; padding: 2px 3px; margin: -4px 0; }
+.ftag .ic { width: 11px; height: 11px; }
+.fillsum { background: var(--sage); color: #000; border-radius: 6px; padding: 7px 9px; font-size: 11px; line-height: 1.5; }
+.fillsum b { font-weight: 500; }
+.fillsum a, .ftag a { text-decoration: underline; text-underline-offset: 2px; }
+.fillsum button { display: block; margin-top: 3px; text-decoration: underline; }
+.cvbox.filled .cv { outline: 3px solid var(--sage); outline-offset: 2px; }
 .lnk { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
 .lnk .ic { width: 16px; height: 16px; }
 
