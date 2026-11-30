@@ -103,12 +103,33 @@ async function fromDNB(isbn) {
   const binding = all('020').map(f => sf(f, 'c')).join(' ') + ' ' + first('250', 'a');
   if (/brosch|kartoniert|taschenbuch|paperback|softcover/i.test(binding)) out.edition = 'Taschenbuch';
   else if (/gebunden|festeinband|hardcover|pappband|leinen|\bgb\./i.test(binding)) out.edition = 'Hardcover';
-  out.genre = mapGenre(all('655').map(f => sf(f, 'a')).join(' '));
-  // «Roman» als Untertitel ist eigentlich das Genre
+  // Originalsprache (041 $h) und Originaltitel (240)
+  const orig = all('041').map(f => sf(f, 'h')).find(Boolean);
+  out.originalLanguage = orig && orig !== first('041', 'a') ? (LANG[orig] || '') : '';
+  out.originalTitle = out.originalLanguage ? tidy(first('240', 'a')) : '';
+
+  // Genre: zuerst «Roman» usw. als Untertitel, dann Gattung (655), dann Belletristik/Sachbuch (082)
+  const g655 = all('655').map(f => sf(f, 'a')).join(' ; ');
+  const ddc = all('082').flatMap(f => f.sub.filter(s => s[0] === 'a').map(s => s[1]));
+  let genre = '';
   if (/^(roman|erzählungen?|novelle|gedichte|essays?)$/i.test(out.subtitle)) {
-    out.genre = out.genre || mapGenre(out.subtitle) || 'Erzählung';
+    genre = mapGenre(out.subtitle) || 'Erzählung';
     out.subtitle = '';
   }
+  if (!genre) {
+    if (/aufsatzsammlung|essay/i.test(g655)) genre = 'Essay';
+    else if (/lyrik|gedicht/i.test(g655)) genre = 'Lyrik';
+    else if (/comic|graphic novel/i.test(g655)) genre = 'Graphic Novel';
+    else if (/autobiograf|erinnerungen|memoir/i.test(g655)) genre = 'Memoir';
+    else if (/\berzählung/i.test(g655)) genre = 'Erzählung';
+  }
+  const fiction = ddc.includes('B') || /fiktionale darstellung|erzählende literatur|belletristik/i.test(g655);
+  if (!genre && fiction) genre = 'Roman';
+  if (!genre && ddc.some(d => /^\d/.test(d))) genre = 'Sachbuch';
+  out.genre = genre;
+
+  // Schlagwörter für die Themen (Normdaten, Orte und Stichwörter des Verlags)
+  out.keywords = ['650', '651', '653', '689'].flatMap(t => all(t).map(f => sf(f, 'a'))).filter(Boolean);
   return out.title ? out : null;
 }
 
@@ -124,6 +145,7 @@ async function fromGoogle(isbn) {
     pages: v.pageCount ? String(v.pageCount) : '',
     language: LANG[v.language] || '',
     genre: mapGenre((v.categories || []).join(' ')),
+    keywords: v.categories || [],
     cover: img ? img.replace('http:', 'https:').replace('&edge=curl', '') : ''
   };
 }
@@ -141,8 +163,8 @@ async function fromOpenLibrary(isbn) {
   };
 }
 
-const KEYS = ['title', 'subtitle', 'author', 'translator', 'editor', 'narrator', 'publisher', 'year', 'pages',
-  'language', 'series', 'volume', 'edition', 'genre'];
+export const KEYS = ['title', 'subtitle', 'author', 'translator', 'editor', 'narrator', 'publisher', 'year', 'pages',
+  'language', 'originalLanguage', 'originalTitle', 'series', 'volume', 'edition', 'genre'];
 
 /** Sucht in allen drei Quellen und führt die Angaben zusammen (DNB zuerst). */
 export async function lookupISBN(isbn) {
@@ -154,9 +176,31 @@ export async function lookupISBN(isbn) {
     const hit = srcs.find(s => s[k]);
     if (hit) data[k] = hit[k];
   }
+  const keywords = srcs.flatMap(s => s.keywords || []);
   const covers = coverCandidates(isbn);
   if (gb && gb.cover) covers.push(gb.cover);
-  return { data, covers };
+  return { data, keywords, covers };
+}
+
+/* ---------- Themen aus Schlagwörtern ---------- */
+const THEME_RULES = {
+  'Queer': /queer|lgbt|lesb|schwul|homosexu|bisexu|butch|gleichgeschlecht/i,
+  'Feministisch': /feminis|frauenrecht|frauenbewegung|patriarchat|emanzipation|sexismus|misogyn/i,
+  'Trans': /\btrans\b|transgender|transsexu|transident|nichtbinär|non-?binär|non-?binary/i,
+  'Migration': /migration|migrant|einwander|auswander|flucht|flüchtling|geflüchtet|\bexil|asyl|diaspora|gastarbeiter|abschiebung/i,
+  'Klasse': /arbeiterklasse|klassismus|soziale herkunft|sozialer aufstieg|\barmut|working class|arbeiterkind|prekariat|klassengesellschaft/i,
+  'Behinderung': /behinder|ableis|disabilit|barrierefrei|gehörlos|taubheit|hörverlust|schwerhörig|chronisch kranke/i,
+  'Körper': /körper|schwangerschaft|bodypositiv|essstörung/i,
+  'Familie': /familie|mutterschaft|mutter-tochter|vater-sohn|vater-tochter|mutter-sohn|geschwister|grossmutter|großmutter|generationenroman|familiensaga/i,
+  'Erinnerung': /erinnerung|gedächtnis|vergangenheitsbewältigung|holocaust|shoah/i,
+  'Natur': /\bnatur|landschaft|\bwald|klimawandel|umwelt|ökolog|\bberg\b|\balp\b|\btiere?\b/i,
+  'Schweiz': /schweiz|zürich|\bbern\b|basel|genf|luzern|wallis|graubünden|tessin|mundart/i
+};
+
+/** Wählt aus den vorhandenen Themen diejenigen, die zu den Schlagwörtern passen. */
+export function themesFrom(keywords, available) {
+  const text = (keywords || []).join(' ; ');
+  return available.filter(t => THEME_RULES[t] && THEME_RULES[t].test(text));
 }
 
 /** ISBN-13 (978…) in die alte 10-stellige Form umwandeln */

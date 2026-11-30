@@ -24,6 +24,7 @@ export const MORE = [
   ['publishers', 'Verlag', b => one(b.publisher)],
   ['years', 'Jahr', b => one(b.year)],
   ['languages', 'Sprache', b => one(b.language)],
+  ['origLanguages', 'Originalsprache', b => one(b.originalLanguage)],
   ['series', 'Reihe', b => one(b.series)],
   ['tags', 'Tags', b => b.tags || []],
   ['recommended', 'Empfohlen von', b => one(b.recommendedBy)]

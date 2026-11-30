@@ -1,7 +1,7 @@
 import { db } from './db.js';
 import { icon, stars } from './icons.js';
 import { esc, monthYear, fullDate, dateRange, todayISO, uid, pastel, cmp, emptyBook, normalize } from './util.js';
-import { lookupISBN, findCover, normISBN, validISBN } from './lookup.js';
+import { lookupISBN, findCover, normISBN, validISBN, themesFrom, KEYS as LOOKUP_KEYS } from './lookup.js';
 import { readFileText, parseCSV, FIELDS, autoMap, buildBooks, repeatedDate, dupKey } from './import.js';
 import { makeBackup, readBackup, restoreBackup } from './backup.js';
 import { createScanner } from './scan.js';
@@ -15,7 +15,7 @@ const ORIGIN = [['gekauft', 'Gekauft'], ['geschenkt', 'Geschenkt'], ['ausgeliehe
 const DEFAULTS = {
   theme: 'auto', font: 'helvetica', view: 'grid',
   sort: { by: 'title', dir: 'asc' },
-  kurz: { readDate: true, rating: true, startDate: true, page: true, wishSince: true, recommended: true },
+  kurz: { readDate: true, rating: true, startDate: true, page: true, wishSince: true, recommended: true },  // + weitere, siehe KURZ_EXTRA
   themes: ['Queer', 'Feministisch', 'Trans', 'Migration', 'Klasse', 'Behinderung', 'Körper', 'Familie', 'Erinnerung', 'Natur', 'Schweiz']
 };
 // Angaben der Kurzansicht: [Schlüssel, Bezeichnung, Status]
@@ -24,6 +24,24 @@ const KURZ = [
   ['startDate', 'Am Lesen seit', 'lesen'], ['page', 'Seite', 'lesen'],
   ['wishSince', 'Auf der Wunschliste seit', 'wunsch'], ['recommended', 'Empfohlen von', 'wunsch']
 ];
+// Weitere Angaben, die bei allen Büchern in der Kurzansicht stehen können (Standard: aus)
+const KURZ_EXTRA = [
+  ['xGenre', 'Genre', b => esc(b.genre)],
+  ['xThemes', 'Themen', b => esc(b.themes.join(', '))],
+  ['xTags', 'Tags', b => esc(b.tags.join(', '))],
+  ['xTranslator', 'Übersetzt von', b => esc(b.translator)],
+  ['xEditor', 'Herausgegeben von', b => esc(b.editor)],
+  ['xPublisher', 'Verlag', b => esc(b.publisher)],
+  ['xYear', 'Erschienen', b => esc(b.year)],
+  ['xPages', 'Seiten', b => esc(b.pages)],
+  ['xFormat', 'Format', b => esc(formatLabel(b))],
+  ['xLanguage', 'Sprache', b => esc(b.language)],
+  ['xOrigLanguage', 'Originalsprache', b => esc(b.originalLanguage)],
+  ['xSeries', 'Reihe', b => (b.series ? esc(b.series) + (b.volume ? `, Band ${esc(b.volume)}` : '') : '')],
+  ['xOrigin', 'Herkunft', b => originText(b)],
+  ['xLent', 'Verliehen an', b => (b.lentTo && !b.lentBack ? esc(b.lentTo) : '')]
+];
+for (const [k] of KURZ_EXTRA) DEFAULTS.kurz[k] = false;
 
 const app = document.getElementById('app');
 const S = {
@@ -91,6 +109,7 @@ function parseRoute() {
   if (p === 'einstellungen') return { name: 'settings', p };
   if (p === 'einstellungen/felder') return { name: 'fields', p };
   if (p === 'einstellungen/themen') return { name: 'themes', p };
+  if (p === 'einstellungen/statistik') return { name: 'stats', p };
   if (p === 'import') return { name: 'import', p };
   if (p === 'filter') return { name: 'filter', p };
   if (p === 'filter/weitere') return { name: 'filterMore', p };
@@ -315,6 +334,10 @@ function angaben(b) {
     if (sh('wishSince') && b.wishSince) a.push(['Auf der Wunschliste seit', monthYear(b.wishSince)]);
     if (sh('recommended') && b.recommendedBy) a.push(['Empfohlen von', esc(b.recommendedBy)]);
   }
+  for (const [k, label, val] of KURZ_EXTRA) {
+    const v = sh(k) && val(b);
+    if (v) a.push([label, v]);
+  }
   return a;
 }
 
@@ -380,7 +403,9 @@ VIEWS.details = r => {
   two('Erschienen', esc(b.year), 'Seiten', esc(b.pages));
   two('Format', esc(formatLabel(b)), 'Genre', esc(b.genre));
   if (b.format === 'Hörbuch') two('Gelesen von', esc(b.narrator), 'Dauer', esc(b.duration));
-  two('Sprache', esc(b.language), 'ISBN', esc(b.isbn));
+  two('Sprache', esc(b.language), 'Originalsprache', esc(b.originalLanguage));
+  one('Originaltitel', esc(b.originalTitle));
+  one('ISBN', esc(b.isbn));
   if (b.series) one('Reihe', esc(b.series) + (b.volume ? `, Band ${esc(b.volume)}` : ''));
 
   const done = (b.reads || []).filter(x => x.end);
@@ -428,6 +453,7 @@ function ensureDraft(r) {
   }
   if (!S.draft.reads.length) S.draft.reads = [{ start: '', end: '' }];
   S.draftKey = r.p;
+  S.fillMsg = '';
   S.draftCover = null;
   return true;
 }
@@ -462,6 +488,7 @@ VIEWS.edit = r => {
       <label class="cvbox" aria-label="Cover fotografieren oder wählen">${coverHTML(d, src)}<span class="cam">${icon('camera')}</span><input type="file" accept="image/*" data-change="coverFile"></label>
       <div class="ecv-side">
         <button class="lnk" data-act="scan">${icon('barcode')} ISBN scannen</button>
+        ${!S.draftNew && validISBN(normISBN(d.isbn)) ? `<button class="lnk" data-act="fillDraft">${icon('search')} ${S.fillMsg || 'Angaben ergänzen'}</button>` : ''}
         ${src ? '<button class="lnk" data-act="removeCover">Cover entfernen</button>' : ''}
       </div>
     </div>
@@ -474,7 +501,9 @@ VIEWS.edit = r => {
     ${fInput('Herausgegeben von', 'editor', { words: 1 })}
     ${fInput('Verlag', 'publisher')}
     ${pair(fInput('Erschienen', 'year', { num: 1 }), fInput('Seiten', 'pages', { num: 1 }))}
-    ${pair(fInput('ISBN', 'isbn', { num: 1 }), fInput('Sprache', 'language'))}
+    ${fInput('ISBN', 'isbn', { num: 1 })}
+    ${pair(fInput('Sprache', 'language'), fInput('Originalsprache', 'originalLanguage'))}
+    ${fInput('Originaltitel', 'originalTitle')}
     <div class="k">Format</div>
     ${chips('format', [['Buch', 'Buch'], ['E-Book', 'E-Book'], ['Hörbuch', 'Hörbuch']])}
     ${d.format === 'Buch' ? `<div class="k">Ausgabe</div>${chips('edition', [['Taschenbuch', 'Taschenbuch'], ['Hardcover', 'Hardcover']], { toggle: true })}` : ''}
@@ -542,10 +571,12 @@ VIEWS.settings = () => {
     ${toggleRow('Bewertung', 'rating', s.kurz.rating)}
     ${toggleRow('Empfohlen von', 'recommended', s.kurz.recommended)}
     ${linkRow('Alle Felder', 'go', 'data-to="einstellungen/felder"')}
+    <div class="k mt">Lesen</div>
+    ${linkRow('Statistik', 'go', 'data-to="einstellungen/statistik"')}
     <div class="k mt">Daten</div>
     ${linkRow('Themen verwalten', 'go', 'data-to="einstellungen/themen"')}
     ${linkRow('Importieren', 'go', 'data-to="import"')}
-    ${missing ? linkRow(`Fehlende Cover suchen (${missing})`, 'enrichAll') : ''}
+    ${S.books.some(b => b.isbn) ? linkRow(`Fehlende Angaben und Cover ergänzen${missing ? ` (${missing} ohne Cover)` : ''}`, 'enrichAll') : ''}
     ${linkRow('Backup sichern', 'backupSave')}
     <label class="row"><span>Backup laden</span>${icon('chevR')}<input type="file" accept="application/json,.json" data-change="backupLoad"></label>
     <div class="foot">${S.books.length} ${S.books.length === 1 ? 'Buch' : 'Bücher'} · nur auf diesem Gerät gespeichert</div>`;
@@ -558,7 +589,9 @@ VIEWS.fields = () => {
       <span class="ttl">Kurzansicht</span><span class="ib"></span>
     </header>
     <p class="p">Welche Angaben unter Titel und Name stehen. Pro Buch lässt sich das in den Details mit dem Auge übersteuern.</p>
-    ${grp('Gelesen', 'gelesen')}${grp('Am Lesen', 'lesen')}${grp('Wunschliste', 'wunsch')}`;
+    ${grp('Gelesen', 'gelesen')}${grp('Am Lesen', 'lesen')}${grp('Wunschliste', 'wunsch')}
+    <div class="k mt">Bei allen Büchern zusätzlich</div>
+    ${KURZ_EXTRA.map(([k, l]) => toggleRow(l, k, S.settings.kurz[k])).join('')}`;
 };
 
 VIEWS.themes = () => {
@@ -567,9 +600,87 @@ VIEWS.themes = () => {
       <button class="ib" data-act="back" data-to="einstellungen" aria-label="Zurück">${icon('chevL')}</button>
       <span class="ttl">Themen</span><span class="ib"></span>
     </header>
-    <p class="p">Tippe auf ein Thema, um es umzubenennen.</p>
-    ${S.settings.themes.map(t => `<div class="row"><button data-act="renameTheme" data-v="${esc(t)}">${esc(t)}${count(t) ? ` · ${count(t)}` : ''}</button><button class="ib" data-act="delTheme" data-v="${esc(t)}" aria-label="${esc(t)} entfernen">${icon('x', 'sm')}</button></div>`).join('')}
+    <p class="p">Mit dem Stift benennst du ein Thema um. Es ändert sich dann bei allen Büchern, die es haben.</p>
+    ${S.settings.themes.map(t => `<div class="row"><button class="lnk" data-act="renameTheme" data-v="${esc(t)}" aria-label="${esc(t)} umbenennen">${esc(t)}${count(t) ? ` · ${count(t)}` : ''} ${icon('pencil', 'xs')}</button><button class="ib" data-act="delTheme" data-v="${esc(t)}" aria-label="${esc(t)} entfernen">${icon('x', 'sm')}</button></div>`).join('')}
     <div class="chips mt"><button class="ch add" data-act="newTheme">+ Neues Thema</button></div>`;
+};
+
+/* ---------- Statistik ---------- */
+
+const num = n => new Intl.NumberFormat('de-CH', { maximumFractionDigits: 1 }).format(n);
+
+VIEWS.stats = () => {
+  const B = S.books;
+  const head = `<header class="top">
+      <button class="ib" data-act="back" data-to="einstellungen" aria-label="Zurück">${icon('chevL')}</button>
+      <span class="ttl">Statistik</span><span class="ib"></span>
+    </header>`;
+  if (!B.length) return head + '<p class="p">Noch keine Bücher.</p>';
+
+  const read = B.filter(b => b.status === 'gelesen');
+  const pages = b => +b.pages || 0;
+  const authors = new Set(B.flatMap(b => (b.author || '').split(/\s*,\s*/).filter(Boolean)));
+  const year = String(new Date().getFullYear());
+  const doneThisYear = B.filter(b => (b.reads || []).some(r => (r.end || '').startsWith(year)));
+  const rated = B.filter(b => b.rating);
+  const withPages = read.filter(pages);
+  const longest = [...withPages].sort((a, b) => pages(b) - pages(a))[0];
+  const shortest = [...withPages].sort((a, b) => pages(a) - pages(b))[0];
+  const days = B.flatMap(b => (b.reads || []).filter(r => r.start && r.end)
+    .map(r => Math.round((new Date(r.end) - new Date(r.start)) / 864e5) + 1)).filter(d => d > 0);
+  const spent = B.reduce((s, b) => s + (parseFloat(String(b.price).replace(',', '.')) || 0), 0);
+  const notes = B.flatMap(b => b.notes || []);
+
+  const tile = (n, label) => `<div class="tile"><div class="tn">${n}</div><div class="k">${label}</div></div>`;
+  const tiles = [
+    tile(num(B.length), 'Bücher'),
+    tile(num(read.length), 'Gelesen'),
+    tile(num(B.filter(b => b.status === 'lesen').length), 'Am Lesen'),
+    tile(num(B.filter(b => b.status === 'wunsch').length), 'Wunschliste'),
+    tile(num(authors.size), 'Verschiedene Autor:innen'),
+    tile(num(read.reduce((s, b) => s + pages(b), 0)), 'Seiten gelesen'),
+    tile(num(doneThisYear.length), `Gelesen ${year}`),
+    tile(num(doneThisYear.reduce((s, b) => s + pages(b), 0)), `Seiten ${year}`),
+    withPages.length ? tile(num(Math.round(withPages.reduce((s, b) => s + pages(b), 0) / withPages.length)), 'Seiten pro Buch') : '',
+    rated.length ? tile(num(rated.reduce((s, b) => s + b.rating, 0) / rated.length) + ' ★', `Bewertung im Schnitt (${rated.length})`) : '',
+    days.length ? tile(num(Math.round(days.reduce((s, d) => s + d, 0) / days.length)), 'Tage pro Buch') : '',
+    tile(num(B.filter(b => b.translator || b.originalLanguage).length), 'Übersetzt'),
+    notes.length ? tile(num(notes.filter(n => n.type === 'zitat').length), 'Zitate') : '',
+    notes.length ? tile(num(notes.filter(n => n.type === 'gedanke').length), 'Gedanken') : '',
+    spent ? tile(new Intl.NumberFormat('de-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(spent), 'Für Bücher ausgegeben') : ''
+  ].join('');
+
+  // Verteilungen als schmale schwarze Balken
+  const dist = (title, values, limit = 6) => {
+    const c = {};
+    for (const v of values) if (v) c[v] = (c[v] || 0) + 1;
+    const rows = Object.entries(c).sort((a, b) => b[1] - a[1] || cmp(a[0], b[0])).slice(0, limit);
+    if (!rows.length) return '';
+    const max = rows[0][1];
+    return `<div class="fk">${title}</div>${rows.map(([l, n]) =>
+      `<div class="bar"><span>${esc(l)}</span><span>${n}</span><i style="width:${(n / max) * 100}%"></i></div>`).join('')}`;
+  };
+  const perYear = (() => {
+    const c = {};
+    for (const b of B) for (const r of b.reads || []) if (r.end) c[r.end.slice(0, 4)] = (c[r.end.slice(0, 4)] || 0) + 1;
+    const rows = Object.entries(c).sort((a, b) => b[0].localeCompare(a[0]));
+    if (!rows.length) return '';
+    const max = Math.max(...rows.map(r => r[1]));
+    return `<div class="fk">Gelesen pro Jahr</div>${rows.map(([y, n]) =>
+      `<div class="bar"><span>${y}</span><span>${n}</span><i style="width:${(n / max) * 100}%"></i></div>`).join('')}`;
+  })();
+
+  const book1 = (label, b) => (b ? `<div class="fl"><div class="k">${label}</div><div class="v">${esc(b.title)} · ${pages(b)} Seiten</div></div>` : '');
+  return head + `<div class="tiles">${tiles}</div>
+    ${book1('Längstes gelesenes Buch', longest)}
+    ${longest !== shortest ? book1('Kürzestes gelesenes Buch', shortest) : ''}
+    ${perYear}
+    ${dist('Genres', B.map(b => b.genre))}
+    ${dist('Themen', B.flatMap(b => b.themes))}
+    ${dist('Originalsprachen', B.map(b => b.originalLanguage))}
+    ${dist('Verlage', B.map(b => b.publisher))}
+    ${dist('Autor:innen mit mehreren Büchern', B.flatMap(b => (b.author || '').split(/\s*,\s*/)).filter((a, i, all) => a && all.indexOf(a) !== all.lastIndexOf(a)))}
+    ${dist('Formate', B.map(b => formatLabel(b)))}`;
 };
 
 /* ---------- Import ---------- */
@@ -590,7 +701,7 @@ VIEWS.import = () => {
       ? `<p class="p">${I.done.count} ${I.done.count === 1 ? 'Buch' : 'Bücher'} importiert${I.done.skipped ? `, ${I.done.skipped} übersprungen (schon vorhanden)` : ''}.</p>`
       : '';
     if (e) s += `<p class="p" id="prog">${enrichText()}</p>`;
-    else if (I.done.count) s += `<p class="p">Jetzt Cover und fehlende Angaben (Verlag, Übersetzung, Sprache) über die ISBN suchen? Das braucht Internet und dauert etwa eine Minute.</p><button class="btn pri" data-act="enrichImported">Cover suchen</button> `;
+    else if (I.done.count) s += `<p class="p">Jetzt Cover und fehlende Angaben (Untertitel, Übersetzung, Verlag, Originalsprache, Genre, Themen …) über die ISBN suchen? Das braucht Internet und dauert etwa zwei Minuten.</p><button class="btn pri" data-act="enrichImported">Angaben und Cover ergänzen</button> `;
     return h + s + ` <button class="btn" data-act="go" data-to="">Zur Bibliothek</button>`;
   }
   const opts = I.opts;
@@ -614,30 +725,47 @@ VIEWS.import = () => {
   return h;
 };
 
+/**
+ * Übernimmt gefundene Angaben in ein Buch. Ohne «all» werden nur leere Felder gefüllt.
+ * Themen kommen nur dazu, wenn das Buch noch keine hat. Ergebnis: Anzahl ergänzter Felder.
+ */
+function fillFromLookup(b, res, all = false) {
+  let n = 0;
+  for (const k of LOOKUP_KEYS) {
+    const v = res.data[k];
+    if (v && (all || !b[k]) && b[k] !== v) { b[k] = v; n++; }
+  }
+  if (!b.themes.length) {
+    const t = themesFrom(res.keywords, S.settings.themes);
+    if (t.length) { b.themes = t; n++; }
+  }
+  return n;
+}
+
 function enrichText() {
   const e = S.enrich;
   if (!e) return '';
-  if (e.running) return `Suche Cover … ${e.n} von ${e.total}`;
-  return `Fertig: ${e.found} von ${e.total} Covern gefunden.${e.found < e.total ? ' Für die übrigen kannst du beim Bearbeiten ein Foto machen.' : ''}`;
+  if (e.running) return `Ergänze Angaben und Cover … ${e.n} von ${e.total}`;
+  return `Fertig: ${e.filled} ${e.filled === 1 ? 'Buch' : 'Bücher'} mit neuen Angaben, ${e.found} neue Cover.`
+    + (e.noCover ? ` ${e.noCover} ${e.noCover === 1 ? 'Buch hat' : 'Bücher haben'} weiterhin kein Cover; dafür kannst du beim Bearbeiten ein Foto machen.` : '');
 }
 
+/** Sucht für alle Bücher mit ISBN fehlende Angaben, Themen und Cover. Vorhandenes bleibt unverändert. */
 async function enrich(ids) {
   if (S.enrich && S.enrich.running) return;
-  const todo = ids.map(book).filter(b => b && b.isbn && !hasCover(b));
-  S.enrich = { n: 0, total: todo.length, found: 0, running: true };
+  const todo = ids.map(book).filter(b => b && validISBN(b.isbn));
+  S.enrich = { n: 0, total: todo.length, found: 0, filled: 0, noCover: 0, running: true };
   rerender();
   for (const b of todo) {
     try {
       const res = await lookupISBN(b.isbn);
-      if (res) {
-        for (const k of ['publisher', 'translator', 'editor', 'language', 'pages', 'year', 'edition', 'genre']) {
-          if (!b[k] && res.data[k]) b[k] = res.data[k];
-        }
-        if (!b.series && res.data.series) { b.series = res.data.series; b.volume = b.volume || res.data.volume || ''; }
+      if (res && fillFromLookup(b, res)) S.enrich.filled++;
+      if (!hasCover(b)) {
+        const c = await findCover(b.isbn, res && res.covers);
+        if (c && c.blob) { await db.putCover(b.id, c.blob); setCoverBlob(b.id, c.blob); S.enrich.found++; }
+        else if (c && c.url) { b.coverUrl = c.url; S.enrich.found++; }
+        else S.enrich.noCover++;
       }
-      const c = await findCover(b.isbn, res && res.covers);
-      if (c && c.blob) { await db.putCover(b.id, c.blob); setCoverBlob(b.id, c.blob); S.enrich.found++; }
-      else if (c && c.url) { b.coverUrl = c.url; S.enrich.found++; }
       await saveBook(b);
     } catch (err) { console.warn(err); }
     S.enrich.n++;
@@ -695,6 +823,8 @@ SHEETS.eye = () => {
     </div>
     <p class="p">Gilt nur für dieses Buch.</p>
     ${rel.map(([k, l]) => toggleRow(l, k, showField(b, k), 'eyeToggle')).join('')}
+    <div class="k mt">Zusätzlich</div>
+    ${KURZ_EXTRA.map(([k, l]) => toggleRow(l, k, showField(b, k), 'eyeToggle')).join('')}
     ${Object.keys(b.show || {}).length ? '<div class="chips mt"><button class="ch" data-act="eyeReset">Wie in den Einstellungen</button></div>' : ''}`;
 };
 
@@ -757,7 +887,7 @@ async function handleISBN(raw) {
     setTimeout(() => { closeScanner(); rerender(); }, 1600);
     return;
   }
-  for (const [k, v] of Object.entries(res.data)) if (v && (S.draftNew || !d[k])) d[k] = v;
+  fillFromLookup(d, res, S.draftNew);
   if (!draftCoverSrc()) {
     scanMsg('Cover wird gesucht …');
     const c = await findCover(isbn, res.covers);
@@ -894,6 +1024,21 @@ const ACT = {
     rerender();
   },
   scan: () => openScanner(),
+  fillDraft: async () => {
+    const d = S.draft;
+    S.fillMsg = 'Suche …';
+    rerender();
+    const res = await lookupISBN(normISBN(d.isbn));
+    if (S.draft !== d) return;
+    let n = res ? fillFromLookup(d, res) : 0;
+    if (!draftCoverSrc()) {
+      const c = await findCover(normISBN(d.isbn), res && res.covers);
+      if (c && c.blob) { S.draftCover = { blob: c.blob, url: URL.createObjectURL(c.blob) }; n++; }
+      else if (c && c.url) { d.coverUrl = c.url; n++; }
+    }
+    S.fillMsg = !res && !n ? 'Nichts gefunden' : n ? `${n} ${n === 1 ? 'Angabe' : 'Angaben'} ergänzt` : 'Alles schon ausgefüllt';
+    rerender();
+  },
   scanClose: () => closeScanner(),
   removeCover: () => { S.draftCover = { remove: true }; S.draft.coverUrl = ''; rerender(); },
   cancelEdit: () => {
@@ -1133,7 +1278,7 @@ document.addEventListener('touchend', e => {
   if (r.name === 'kurz') { if (dx < 0) go(`buch/${r.id}/details`); else back(''); }
   else if (r.name === 'details' && dx > 0) back(`buch/${r.id}`);
   else if (['settings', 'import'].includes(r.name) && dx > 0) back('');
-  else if (['fields', 'themes'].includes(r.name) && dx > 0) back('einstellungen');
+  else if (['fields', 'themes', 'stats'].includes(r.name) && dx > 0) back('einstellungen');
   else if (r.name === 'filter' && dx > 0) back('');
   else if (r.name === 'filterMore' && dx > 0) back('filter');
 }, { passive: true });

@@ -60,7 +60,7 @@ export function emptyBook() {
     createdAt: new Date().toISOString(),
     updatedAt: '',
     title: '', subtitle: '', author: '', translator: '', editor: '', publisher: '',
-    year: '', pages: '', isbn: '', language: '',
+    year: '', pages: '', isbn: '', language: '', originalLanguage: '', originalTitle: '',
     format: 'Buch', edition: '', narrator: '', duration: '',
     status: 'wunsch', reads: [], currentPage: '', wishSince: '',
     rating: 0,

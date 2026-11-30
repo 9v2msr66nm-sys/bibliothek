@@ -44,6 +44,8 @@ export const FIELDS = [
   { key: 'pages', label: 'Seiten', syn: ['seiten', 'seitenanzahl', 'numberofpages', 'pages'] },
   { key: 'isbn', label: 'ISBN', syn: ['isbn13', 'isbn', 'isbnuid'] },
   { key: 'language', label: 'Sprache', syn: ['sprache', 'language'] },
+  { key: 'originalLanguage', label: 'Originalsprache', syn: ['originalsprache', 'originallanguage'] },
+  { key: 'originalTitle', label: 'Originaltitel', syn: ['originaltitel', 'originaltitle'] },
   { key: 'format', label: 'Format', syn: ['format', 'buchart', 'binding'] },
   { key: 'edition', label: 'Ausgabe', syn: ['ausgabe'] },
   { key: 'series', label: 'Reihe', syn: ['reihe', 'series'] },
@@ -178,6 +180,7 @@ export function buildBooks(rows, map, opts) {
       pages: (get(r, 'pages').match(/\d+/) || [''])[0],
       isbn: normISBN(get(r, 'isbn')),
       language: get(r, 'language'),
+      originalLanguage: get(r, 'originalLanguage'), originalTitle: get(r, 'originalTitle'),
       recommendedBy: get(r, 'recommendedBy'),
       currentPage: (get(r, 'currentPage').match(/\d+/) || [''])[0],
       themes: list(get(r, 'themes')), tags: list(get(r, 'tags'))
