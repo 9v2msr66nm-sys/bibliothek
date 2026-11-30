@@ -195,21 +195,38 @@ export async function booksByAuthor(name) {
 }
 
 /**
- * Kurzbeschreibung zu einer ISBN: zuerst Google Books, dann Open Library.
- * (Der Inhaltstext der DNB wäre die beste Quelle, ihr Server erlaubt Web-Apps den Abruf aber nicht.)
+ * Kurzbeschreibung eines Buches, in dieser Reihenfolge:
+ * 1. lobid (Hochschulbibliotheken NRW): Inhaltstext des Verlags, wie bei der DNB
+ * 2. Wikipedia: Zusammenfassung bekannter Werke (nur wenn der Name der Autorin im Text vorkommt)
+ * 3. Google Books, 4. Open Library
+ * (Die DNB selbst erlaubt Web-Apps den Abruf ihrer Inhaltstexte nicht.)
  * Ergebnis: { text, src, url } oder null.
  */
-export async function bookDescription(isbn) {
+export async function bookDescription(isbn, title = '', author = '') {
   const clean = s => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  const g = await getJSON(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`);
-  const v = g && g.items && g.items[0] && g.items[0].volumeInfo;
-  if (v && v.description) return { text: clean(v.description), src: 'Google Books', url: v.infoLink || '' };
-  const o = await getJSON(`https://openlibrary.org/isbn/${isbn}.json`);
-  const workKey = o && o.works && o.works[0] && o.works[0].key;
-  if (workKey) {
-    const w = await getJSON(`https://openlibrary.org${workKey}.json`);
-    const d = w && (typeof w.description === 'string' ? w.description : w.description && w.description.value);
-    if (d) return { text: clean(d), src: 'Open Library', url: `https://openlibrary.org${workKey}` };
+  if (isbn) {
+    const l = await getJSON(`https://lobid.org/resources/search?q=isbn:${isbn}&format=json`);
+    const m = l && (l.member || []).find(x => x.abstract && x.abstract.length);
+    if (m) return { text: clean([].concat(m.abstract)[0]), src: 'lobid (Hochschulbibliotheken NRW)', url: String(m.id || '').replace(/#!$/, '') };
+  }
+  const last = (author || '').split(',')[0].trim().split(/\s+/).pop();
+  if (title && last) {
+    const w = await getJSON(`https://de.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`);
+    if (w && w.type === 'standard' && w.extract && w.extract.includes(last)) {
+      return { text: clean(w.extract), src: 'Wikipedia', url: (w.content_urls && w.content_urls.desktop && w.content_urls.desktop.page) || '' };
+    }
+  }
+  if (isbn) {
+    const g = await getJSON(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`);
+    const v = g && g.items && g.items[0] && g.items[0].volumeInfo;
+    if (v && v.description) return { text: clean(v.description), src: 'Google Books', url: v.infoLink || '' };
+    const o = await getJSON(`https://openlibrary.org/isbn/${isbn}.json`);
+    const workKey = o && o.works && o.works[0] && o.works[0].key;
+    if (workKey) {
+      const wk = await getJSON(`https://openlibrary.org${workKey}.json`);
+      const d = wk && (typeof wk.description === 'string' ? wk.description : wk.description && wk.description.value);
+      if (d) return { text: clean(d), src: 'Open Library', url: `https://openlibrary.org${workKey}` };
+    }
   }
   return null;
 }

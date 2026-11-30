@@ -753,7 +753,7 @@ VIEWS.help = () => {
       <p>Tippst du auf den Namen der Autorin oder des Autors, öffnet sich ihre Seite (siehe unten).</p>`)}
     ${sec('Seite einer Autorin oder eines Autors', `<p>Du kommst hin, indem du in der Kurzansicht oder in den Details auf den Namen tippst.</p>
       <p>Oben stehen die Bücher aus deiner Bibliothek, darunter weitere Bücher. Diese kommen von der Deutschen Nationalbibliothek: nur deutschsprachige gedruckte Ausgaben, bei denen die Person selbst Autor:in ist, jeder Titel einmal, mit dem Jahr der ersten deutschen Ausgabe.</p>
-      <p>Ein Tipp auf einen Titel klappt eine Kurzbeschreibung auf, wenn es eine gibt. Mit + legst du das Buch auf deine Wunschliste, es steht dann oben bei deinen Büchern. Mit Zurück kommst du wieder zum Buch, von dem du gekommen bist.</p>`)}
+      <p>Ein Tipp auf einen Titel klappt eine Kurzbeschreibung auf, wenn es eine gibt (aus lobid, Wikipedia, Google Books oder Open Library). Mit + legst du das Buch auf deine Wunschliste, es steht dann oben bei deinen Büchern. Mit Zurück kommst du wieder zum Buch, von dem du gekommen bist.</p>`)}
     ${sec('Zitate und Gedanken', `<p>Unter der Kurzansicht fügst du mit «+ Zitat» oder «+ Gedanke» etwas hinzu. Zitate stehen halbfett in «», Gedanken kursiv. Ein Gedanke kann auf ein Zitat antworten: Er steht dann eingerückt mit einem feinen Strich darunter. Sortiert wird nach Seitenzahl, Einträge ohne Seite kommen am Schluss.</p>
       <p>Tipp: Tippe ins Textfeld, dann auf «Automatisch ausfüllen» → «Text scannen» (bei älteren iOS-Versionen direkt «Text scannen»). Das iPhone öffnet die Kamera (eine Funktion von iOS, nicht der App) und übernimmt die Stelle direkt aus dem Buch.</p>
       <p>Ein Zitat oder einen Gedanken kannst du in der Kurzansicht zeigen: beim Bearbeiten «In der Kurzansicht zeigen» einschalten, oder in der Kurzansicht mit ${icon('eye', 'xs')} → «Zitat oder Gedanke» auswählen.</p>
@@ -1439,7 +1439,7 @@ const ACT = {
     rerender();
     if (!x.open || x.desc) return;
     x.desc = { loading: true };
-    const d = validISBN(x.isbn) ? await bookDescription(x.isbn).catch(() => null) : null;
+    const d = await bookDescription(validISBN(x.isbn) ? x.isbn : '', x.title, S.author.who).catch(() => null);
     x.desc = d || { text: '' };
     if (S.route.name === 'author') rerender();
   },
