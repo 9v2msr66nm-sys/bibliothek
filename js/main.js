@@ -22,7 +22,10 @@ const DEFAULTS = {
   themes: ['Queer', 'Feministisch', 'Trans', 'Migration', 'Klasse', 'Behinderung', 'Körper', 'Familie', 'Erinnerung', 'Natur', 'Schweiz'],
   themeAlias: {},
   tags: [],          // angelegte Tags (auch ohne Buch)
-  kurzExtra: {}      // weitere Angaben der Kurzansicht: { xGenre: ['gelesen', 'lesen'] }
+  kurzExtra: {},     // weitere Angaben der Kurzansicht: { xGenre: ['gelesen', 'lesen'] }
+  backupReminder: true,   // wöchentlich ans Backup erinnern (Hinweis in der Bibliothek)
+  lastBackup: '',         // Zeitpunkt des letzten gesicherten Backups
+  remindAfter: ''         // «Später»: Hinweis erst wieder ab diesem Zeitpunkt
 };
 const STATUS_KEYS = ['gelesen', 'lesen', 'wunsch'];
 // Angaben der Kurzansicht: [Schlüssel, Bezeichnung, Status]
@@ -202,6 +205,19 @@ function libList() {
     `<a class="it" href="#/buch/${b.id}" data-nav><b>${esc(b.title)}</b>${b.author ? `<span>${esc(b.author)}</span>` : ''}</a>`).join('')}</div>`;
 }
 
+/** Hinweis oben in der Bibliothek, wenn das letzte Backup mehr als 7 Tage zurückliegt (abschaltbar) */
+function backupReminder() {
+  const s = S.settings, now = Date.now();
+  if (!s.backupReminder || !S.books.length) return '';
+  if (s.remindAfter && now < Date.parse(s.remindAfter)) return '';
+  const last = s.lastBackup ? Date.parse(s.lastBackup) : 0;
+  const days = last ? Math.floor((now - last) / 864e5) : null;
+  if (days !== null && days < 7) return '';
+  return `<div class="remind"><span>${days === null ? 'Noch kein Backup gesichert.' : `Letztes Backup vor ${days} Tagen.`}</span>
+    <button class="lnk" data-act="backupSave">Jetzt sichern</button>
+    <button class="ib" data-act="remindLater" aria-label="Morgen wieder erinnern">${icon('x', 'sm')}</button></div>`;
+}
+
 VIEWS.lib = () => {
   const v = S.settings.view;
   const bub = bubbles(S.filter), nf = bub.length;
@@ -216,6 +232,7 @@ VIEWS.lib = () => {
   if (S.searchOpen) {
     h += `<div class="srch"><input id="q" type="search" placeholder="Titel, Name, Genre, Thema …" value="${esc(S.search)}" autocomplete="off" enterkeyhint="search"><button class="txtbtn" data-act="closeSearch">Abbrechen</button></div>`;
   }
+  h += backupReminder();
   if (nf && S.books.length) {
     h += `<div class="bubs">${bub.map((x, i) => `<button class="bub" data-act="fRemove" data-i="${i}" aria-label="Filter ${esc(x.label)} entfernen">${esc(x.label)} ${icon('x', 'xs')}</button>`).join('')}</div>`;
   }
@@ -660,6 +677,8 @@ VIEWS.settings = () => {
     ${S.books.some(b => b.isbn) ? linkRow(`Fehlende Angaben und Cover ergänzen${missing ? ` (${missing} ohne Cover)` : ''}`, 'go', 'data-to="einstellungen/ergaenzen"') : ''}
     ${linkRow('Backup sichern', 'backupSave')}
     <label class="row"><span>Backup laden</span>${icon('chevR')}<input type="file" accept="application/json,.json" data-change="backupLoad"></label>
+    ${toggleRow('Wöchentlich ans Backup erinnern', 'backupReminder', s.backupReminder, 'remToggle')}
+    <p class="small">Letztes Backup: ${s.lastBackup ? fullDate(s.lastBackup.slice(0, 10)) : 'noch keines'}</p>
     <div class="k mt">Hilfe</div>
     ${linkRow('Anleitung', 'go', 'data-to="einstellungen/anleitung"')}
     <div class="foot">${S.books.length} ${S.books.length === 1 ? 'Buch' : 'Bücher'} · nur auf diesem Gerät gespeichert</div>`;
@@ -1739,18 +1758,22 @@ const ACT = {
     if (S.sheet && S.sheet.kind === 'pdf') drawSheet();
   },
   pdfShare: () => shareFile(S.sheet.file),
+  remToggle: async () => { S.settings.backupReminder = !S.settings.backupReminder; await saveSettings(); rerender(); },
+  remindLater: async () => { S.settings.remindAfter = new Date(Date.now() + 864e5).toISOString(); await saveSettings(); rerender(); },
   backupShare: async () => {
     const f = S.sheet.file;
+    let ok = true;
     if (navigator.canShare && navigator.canShare({ files: [f] })) {
-      try { await navigator.share({ files: [f] }); } catch {}
-      return;
+      try { await navigator.share({ files: [f] }); } catch { ok = false; }   // abgebrochen: nicht als gesichert zählen
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(f);
+      a.download = f.name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
     }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(f);
-    a.download = f.name;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    if (ok) { S.settings.lastBackup = new Date().toISOString(); S.settings.remindAfter = ''; await saveSettings(); rerender(); }
   }
 };
 
