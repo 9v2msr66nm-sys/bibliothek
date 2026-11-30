@@ -141,6 +141,7 @@ a { color: inherit; text-decoration: none; }
   max-width: 300px; margin: 0 auto; text-align: center; line-height: 1.55; }
 .feat.q { display: -webkit-box; font-size: 13px; font-weight: 500; }
 .feat.t { display: -webkit-box; font-size: 12px; font-style: italic; }
+.fpg { font-size: 9px; font-weight: 500; font-style: normal; text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; }
 .rowv { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; max-width: 60%; text-align: right; }
 .rowl.q { font-weight: 500; }
 .rowl.t { font-style: italic; }

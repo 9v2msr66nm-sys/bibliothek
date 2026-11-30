@@ -357,8 +357,9 @@ function angaben(b) {
   }
   const f = featuredNote(b);
   if (f) {
-    a.push([f.type === 'zitat' ? 'Zitat' : 'Gedanke',
-      `<button class="feat ${f.type === 'zitat' ? 'q' : 't'}" data-act="toNotes">${f.type === 'zitat' ? `«${esc(f.text)}»` : esc(f.text)}</button>`]);
+    // Ohne Beschriftung: nur der Text, die Seite am Ende derselben Zeile
+    a.push(['',
+      `<button class="feat ${f.type === 'zitat' ? 'q' : 't'}" data-act="toNotes">${f.type === 'zitat' ? `«${esc(f.text)}»` : esc(f.text)}${f.page ? ` <span class="fpg">S. ${esc(f.page)}</span>` : ''}</button>`]);
   }
   return a;
 }
@@ -392,7 +393,7 @@ VIEWS.kurz = r => {
     <button class="cvw" data-act="go" data-to="buch/${b.id}/details" aria-label="Details">${coverHTML(b)}</button>
     <div class="btitle">${esc(b.title)}</div>
     ${b.author ? `<div class="bname">${authorLinks(b.author)}</div>` : ''}
-    <div class="bx">${angaben(b).map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${v}</div></div>`).join('')}</div>
+    <div class="bx">${angaben(b).map(([k, v]) => `<div>${k ? `<div class="k">${k}</div>` : ''}<div class="v">${v}</div></div>`).join('')}</div>
     <button class="ib more" data-act="toNotes" aria-label="Zu Zitaten und Gedanken">${icon('chevD')}</button>
   </section>
   <section class="notes" id="notes">
@@ -714,7 +715,7 @@ VIEWS.help = () => {
       <p>${icon('eye', 'xs')} in der Kurzansicht: wählen, welche Angaben dort stehen (nur für dieses Buch). ${icon('pencil', 'xs')} in den Details: bearbeiten.</p>
       <p>Tippst du auf den Namen der Autorin oder des Autors, siehst du alle ihre Bücher: oben die aus deiner Bibliothek, darunter weitere deutschsprachige Bücher von der Deutschen Nationalbibliothek. Mit + legst du eines auf die Wunschliste.</p>`)}
     ${sec('Zitate und Gedanken', `<p>Unter der Kurzansicht fügst du mit «+ Zitat» oder «+ Gedanke» etwas hinzu. Zitate stehen halbfett in «», Gedanken kursiv. Ein Gedanke kann auf ein Zitat antworten: Er steht dann eingerückt mit einem feinen Strich darunter. Sortiert wird nach Seitenzahl, Einträge ohne Seite kommen am Schluss.</p>
-      <p>Tipp: Tippe ins Textfeld und wähle «Text scannen». Das iPhone öffnet die Kamera (eine Funktion von iOS, nicht der App) und übernimmt die Stelle direkt aus dem Buch.</p>
+      <p>Tipp: Tippe ins Textfeld, dann auf «Automatisch ausfüllen» → «Text scannen» (bei älteren iOS-Versionen direkt «Text scannen»). Das iPhone öffnet die Kamera (eine Funktion von iOS, nicht der App) und übernimmt die Stelle direkt aus dem Buch.</p>
       <p>Ein Zitat oder einen Gedanken kannst du in der Kurzansicht zeigen: beim Bearbeiten «In der Kurzansicht zeigen» einschalten, oder in der Kurzansicht mit ${icon('eye', 'xs')} → «Zitat oder Gedanke» auswählen.</p>
       <p class="small">So sieht das aus (Beispiel):</p>
       <div class="demo">${notesHTML({ notes: DEMO_NOTES })}</div>`)}
@@ -1059,7 +1060,7 @@ SHEETS.note = () => {
       <button class="txtbtn b" data-act="noteSave">Sichern</button>
     </div>
     <label class="fld"><span class="k">${isQ ? 'Zitat' : 'Gedanke'}</span><textarea data-sf="text" rows="5" placeholder="–">${esc(n.text)}</textarea></label>
-    ${isQ ? '<p class="small">Tipp: Ins Textfeld tippen und «Text scannen» wählen. Das iPhone öffnet die Kamera (eine Funktion von iOS) und übernimmt den Text direkt aus dem Buch.</p>' : ''}
+    ${isQ ? '<p class="small">Tipp: Ins Textfeld tippen, dann «Automatisch ausfüllen» → «Text scannen». Das iPhone öffnet die Kamera (eine Funktion von iOS) und übernimmt den Text direkt aus dem Buch.</p>' : ''}
     ${toggleRow('In der Kurzansicht zeigen', 'feat', !!S.sheet.feat, 'noteFeat')}
     <div class="pair mt">
       <label class="fld"><span class="k">Seite</span><input data-sf="page" value="${esc(n.page)}" placeholder="–" inputmode="numeric"></label>
