@@ -571,7 +571,8 @@ SHEETS.backup = () => {
   if (s.state === 'prep') return top + '<p class="p">Backup wird vorbereitet …</p>';
   if (s.state === 'error') return top + `<p class="p">Das hat nicht geklappt: ${esc(s.error)}</p>`;
   const kb = Math.max(1, Math.round(s.file.size / 1024));
-  return top + `<p class="p">${S.books.length} Bücher mit Covern, Zitaten und Einstellungen (${kb > 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB'}).<br>Wähle danach «In Dateien sichern» und zum Beispiel iCloud Drive.</p>
+  return top + `<p class="p">${S.books.length} Bücher mit Covern, Zitaten und Einstellungen (${kb > 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB'}).</p>
+    <p class="p">Tippe auf «Sichern» und wähle «In Dateien sichern» → «Auf meinem iPhone». Damit das Backup auch hilft, wenn das iPhone verloren geht, schick es ab und zu per AirDrop an deinen Mac.</p>
     <button class="btn pri" data-act="backupShare">Sichern</button>`;
 };
 
