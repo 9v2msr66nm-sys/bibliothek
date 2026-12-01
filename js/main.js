@@ -9,6 +9,7 @@ import { createScanner } from './scan.js';
 import { bookPdf, pdfFileName } from './pdf.js';
 import { formatLabel, splitAuthors, lastRead, originText, bookRows } from './book.js';
 import { notesHTML, helpHTML, statsHTML } from './views.js';
+import { toneOfHex, toneOfImage } from './tone.js';
 import { SORTS, MORE, STATUS_LABELS, emptyFilter, applyFilter, sortBooks, bubbles, matchesSearch } from './filter.js';
 
 /* ================= Grundlagen ================= */
@@ -62,7 +63,8 @@ const S = {
   route: { name: 'lib', p: '' }, anim: '', stack: [], scroll: {}, keep: false,
   search: '', searchOpen: false, filter: emptyFilter(), sortOpen: false, themesOpen: false,
   draft: null, draftKey: null, draftNew: false, draftCover: null,
-  sheet: null, imp: null, enrich: null, scanner: null, filled: {}
+  sheet: null, imp: null, enrich: null, scanner: null, filled: {},
+  tones: new Map()   // Farbe der Coverbilder für die Sortierung «Farbe»
 };
 
 const book = id => S.books.find(b => b.id === id);
@@ -78,10 +80,35 @@ function coverHTML(b, src = coverSrc(b)) {
 function setCoverBlob(id, blob) {
   if (S.urls.has(id)) URL.revokeObjectURL(S.urls.get(id));
   S.urls.set(id, URL.createObjectURL(blob));
+  forgetTone(id);
 }
 function dropCoverBlob(id) {
   if (S.urls.has(id)) URL.revokeObjectURL(S.urls.get(id));
   S.urls.delete(id);
+  forgetTone(id);
+}
+
+/* Sortierung «Farbe»: Farbe jedes Coverbildes einmal bestimmen und merken; Bücher ohne Bild nach ihrer Pastellfarbe */
+function forgetTone(id) {
+  if (S.tones.delete(id)) db.putMeta('tones', Object.fromEntries(S.tones));
+}
+function toneMap() {
+  const m = new Map();
+  for (const b of S.books) {
+    const t = S.tones.get(b.id);
+    m.set(b.id, t != null ? t : toneOfHex(pastel(b)));
+  }
+  return m;
+}
+async function ensureTones() {
+  if (S.tonesBusy) return;
+  const todo = S.books.filter(b => hasCover(b) && !S.tones.has(b.id));
+  if (!todo.length) return;
+  S.tonesBusy = true;
+  for (const b of todo) S.tones.set(b.id, await toneOfImage(coverSrc(b)));
+  S.tonesBusy = false;
+  await db.putMeta('tones', Object.fromEntries(S.tones));
+  if (S.settings.sort.by === 'color' && S.route.name === 'lib') rerender();
 }
 async function saveBook(b) {
   b.updatedAt = new Date().toISOString();
@@ -181,7 +208,9 @@ function visibleBooks() {
   const q = S.search.trim().toLowerCase();
   let list = applyFilter(S.books, S.filter);
   if (q) list = list.filter(b => matchesSearch(b, q));
-  return sortBooks(list, S.settings.sort);
+  if (S.settings.sort.by !== 'color') return sortBooks(list, S.settings.sort);
+  ensureTones();
+  return sortBooks(list, S.settings.sort, toneMap());
 }
 
 function libList() {
@@ -695,6 +724,7 @@ VIEWS.author = r => {
     // Ein Tipp auf Cover oder Titel klappt die Kurzbeschreibung auf
     const d = x.desc;
     const desc = !x.open ? '' : `<div class="adesc">${!d || d.loading ? '<p class="small">Suche Kurzbeschreibung …</p>'
+      : d.frame ? `<iframe class="blurb" src="${esc(d.frame)}" title="Kurzbeschreibung" referrerpolicy="no-referrer" sandbox></iframe><p class="small hint">Quelle: <a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${esc(d.src)}</a></p>`
       : d.text ? `<p>${esc(d.text)}</p><p class="small hint">Quelle: ${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${esc(d.src)}</a>` : esc(d.src)}</p>`
       : '<p class="small">Keine Kurzbeschreibung gefunden.</p>'}</div>`;
     return `<div class="arow"><button class="arow-main" data-act="authDesc" data-i="${i}" aria-expanded="${!!x.open}">${row(coverHTML(pseudo, added ? coverSrc(added) : quickCoverUrl(x.isbn)), x.title, x.year)}</button>
@@ -1256,7 +1286,7 @@ const ACT = {
     rerender();
     if (!x.open || x.desc) return;
     x.desc = { loading: true };
-    const d = await bookDescription(validISBN(x.isbn) ? x.isbn : '', x.title, S.author.who).catch(() => null);
+    const d = await bookDescription(validISBN(x.isbn) ? x.isbn : '', x.title, S.author.who, x.blurb).catch(() => null);
     x.desc = d || { text: '' };
     if (S.route.name === 'author') rerender();
   },
@@ -1756,6 +1786,7 @@ async function load() {
   for (const u of S.urls.values()) URL.revokeObjectURL(u);
   S.urls.clear();
   for (const [id, blob] of await db.allCovers()) S.urls.set(id, URL.createObjectURL(blob));
+  S.tones = new Map(Object.entries((await db.getMeta('tones')) || {}));
 }
 
 (async function init() {

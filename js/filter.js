@@ -11,7 +11,8 @@ export const SORTS = [
   ['read', 'Zuletzt gelesen', 'desc'],
   ['added', 'Hinzugefügt', 'desc'],
   ['rating', 'Bewertung', 'desc'],
-  ['year', 'Erschienen', 'desc']
+  ['year', 'Erschienen', 'desc'],
+  ['color', 'Farbe', 'asc']
 ];
 
 const authors = b => splitAuthors(b.author);
@@ -58,12 +59,13 @@ const KEY = {
   read: lastReadDate,
   added: b => b.createdAt || '',
   rating: b => b.rating || '',
-  year: b => b.year || ''
+  year: b => b.year || '',
+  color: (b, tones) => (tones && tones.has(b.id) ? tones.get(b.id) : '')
 };
 
 /** Sortiert; Bücher ohne Wert (z. B. ohne Lesedatum) kommen immer ans Ende. */
-export function sortBooks(list, sort) {
-  const sorted = sortPlain(list, sort);
+export function sortBooks(list, sort, tones) {
+  const sorted = sortPlain(list, sort, tones);
   // Bei Titel und Autor:in stehen die Bände einer Reihe zusammen (an der Stelle des ersten Bandes, nach Band geordnet)
   return sort.by === 'title' || sort.by === 'author' ? groupSeries(sorted) : sorted;
 }
@@ -86,10 +88,10 @@ function groupSeries(list) {
   return out;
 }
 
-function sortPlain(list, sort) {
+function sortPlain(list, sort, tones) {
   const key = KEY[sort.by] || KEY.title, dir = sort.dir === 'desc' ? -1 : 1;
   return [...list].sort((a, b) => {
-    const x = key(a), y = key(b);
+    const x = key(a, tones), y = key(b, tones);
     if (x === '' && y !== '') return 1;
     if (y === '' && x !== '') return -1;
     const c = typeof x === 'number' && typeof y === 'number' ? x - y : cmp(String(x), String(y));

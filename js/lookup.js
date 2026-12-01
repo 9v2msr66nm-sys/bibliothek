@@ -160,6 +160,9 @@ function parseMarc(src) {
   out.kwPub = [...new Set(all('653').flatMap(f => f.sub.filter(s => s[0] === 'a').flatMap(s => s[1].split(';')))
     .map(v => v.trim()).filter(useful))];
   out.keywords = [...out.kwLib, ...out.kwPub];
+  // Verlagstext (Inhaltstext) bei der DNB, falls vorhanden
+  const blurb = all('856').find(f => /Inhaltstext/i.test(sf(f, '3')) && /^https:/.test(sf(f, 'u')));
+  out.blurb = blurb ? sf(blurb, 'u') : '';
   return out.title ? out : null;
 }
 
@@ -190,7 +193,8 @@ export async function booksByAuthor(name) {
     const prev = byKey.get(k);
     if (!prev) { byKey.set(k, { ...r, firstYear: r.year }); continue; }
     if (r.year && (!prev.firstYear || r.year < prev.firstYear)) prev.firstYear = r.year;
-    if (r.isbn && (!prev.isbn || r.year > prev.year)) Object.assign(prev, { ...r, firstYear: prev.firstYear });
+    if (r.isbn && (!prev.isbn || r.year > prev.year)) Object.assign(prev, { ...r, firstYear: prev.firstYear, blurb: r.blurb || prev.blurb });
+    else if (!prev.blurb && r.blurb) prev.blurb = r.blurb;
   }
   return [...byKey.values()].map(r => ({ ...r, year: r.firstYear || r.year }))
     .sort((a, b) => (a.year || '9999').localeCompare(b.year || '9999'));
@@ -198,14 +202,17 @@ export async function booksByAuthor(name) {
 
 /**
  * Kurzbeschreibung eines Buches, in dieser Reihenfolge:
- * 1. lobid (Hochschulbibliotheken NRW): Inhaltstext des Verlags, wie bei der DNB
- * 2. Wikipedia: Zusammenfassung bekannter Werke (nur wenn der Name der Autorin im Text vorkommt)
- * 3. Google Books, 4. Open Library
- * (Die DNB selbst erlaubt Web-Apps den Abruf ihrer Inhaltstexte nicht.)
- * Ergebnis: { text, src, url } oder null.
+ * 1. DNB: Verlagstext. Die DNB erlaubt Web-Apps nicht, ihn zu lesen, aber die App darf ihn als Fenster einbetten
+ *    (Ergebnis dann { frame }). Die Adresse steht im DNB-Datensatz; ohne bekannte Adresse wird nach der ISBN gefragt.
+ * 2. lobid (Hochschulbibliotheken NRW): Inhaltstext des Verlags
+ * 3. Wikipedia: Zusammenfassung bekannter Werke (nur wenn der Name der Autorin im Text vorkommt)
+ * 4. Google Books (liefert ohne eigenen Schlüssel zurzeit nichts), 5. Open Library
+ * Ergebnis: { text, src, url } bzw. { frame, src, url } oder null.
  */
-export async function bookDescription(isbn, title = '', author = '') {
+export async function bookDescription(isbn, title = '', author = '', blurb = '') {
   const clean = s => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!blurb && isbn) blurb = ((await fromDNB(isbn).catch(() => null)) || {}).blurb || '';
+  if (blurb) return { frame: blurb, src: 'Deutsche Nationalbibliothek (Verlagstext)', url: blurb };
   if (isbn) {
     const l = await getJSON(`https://lobid.org/resources/search?q=isbn:${isbn}&format=json`);
     const m = l && (l.member || []).find(x => x.abstract && x.abstract.length);
