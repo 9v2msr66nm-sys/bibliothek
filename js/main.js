@@ -10,6 +10,7 @@ import { bookPdf, pdfFileName } from './pdf.js';
 import { formatLabel, splitAuthors, lastRead, originText, bookRows } from './book.js';
 import { notesHTML, helpHTML, statsHTML } from './views.js';
 import { toneOfHex, toneOfImage } from './tone.js';
+import { reviewYear, reviewData, reviewCards, drawCard } from './review.js';
 import { SORTS, MORE, STATUS_LABELS, emptyFilter, applyFilter, sortBooks, bubbles, matchesSearch } from './filter.js';
 
 /* ================= Grundlagen ================= */
@@ -151,6 +152,7 @@ function parseRoute() {
   if (p === 'einstellungen/ergaenzen') return { name: 'enrich', p };
   if ((m = /^autor\/(.+)$/.exec(p))) return { name: 'author', who: decodeURIComponent(m[1]), p };
   if (p === 'einstellungen/anleitung') return { name: 'help', p };
+  if ((m = /^rueckblick(?:\/(\d{4}))?$/.exec(p))) return { name: 'review', year: m[1] ? +m[1] : null, p };
   if (p === 'import') return { name: 'import', p };
   if (p === 'filter') return { name: 'filter', p };
   if (p === 'filter/weitere') return { name: 'filterMore', p };
@@ -246,7 +248,7 @@ function reminderDue() {
   return days !== null && days < 7 ? false : days;
 }
 function maybeRemind() {
-  if (S.sheet || document.querySelector('.scan') || S.route.name === 'edit') return;
+  if (S.sheet || document.querySelector('.scan') || S.route.name === 'edit' || S.route.name === 'review') return;
   const days = reminderDue();
   if (days === false) return;
   S.sheet = { kind: 'remind', days };
@@ -645,6 +647,7 @@ VIEWS.settings = () => {
     ${linkRow('Angaben wählen', 'go', 'data-to="einstellungen/felder"')}
     <div class="k mt">Lesen</div>
     ${linkRow('Statistik', 'go', 'data-to="einstellungen/statistik"')}
+    ${reviewYear(todayISO()) && readIn(reviewYear(todayISO())) ? linkRow(`Jahresrückblick ${reviewYear(todayISO())}`, 'go', 'data-to="rueckblick"') : ''}
     <div class="k mt">Daten</div>
     ${linkRow('Themen verwalten', 'go', 'data-to="einstellungen/themen"')}
     ${linkRow('Tags verwalten', 'go', 'data-to="einstellungen/tags"')}
@@ -1207,6 +1210,62 @@ async function handlePaste(text) {
 }
 
 /** Datei teilen (Teilen-Menü von iOS), sonst herunterladen. Ergebnis: false, wenn im Teilen-Menü abgebrochen. */
+/* ================= Jahresrückblick ================= */
+/*
+ * Ab dem 31. Dezember erscheint er beim ersten Öffnen der App von selbst (einmal pro Jahr), danach bis Ende Januar
+ * in den Einstellungen unter «Lesen». Karten zum Durchwischen, jede als Bild (9:16) sicherbar, einzeln oder alle.
+ */
+const readIn = y => S.books.some(b => (b.reads || []).some(r => (r.end || '').startsWith(String(y))));
+
+VIEWS.review = r => {
+  const year = r.year || reviewYear(todayISO()) || new Date().getFullYear();
+  if (!S.review || S.review.year !== year) {
+    S.review = { year, cards: null, urls: [], blobs: [], idx: 0 };
+  }
+  const R = S.review;
+  const head = `<header class="top">
+      <button class="ib" data-act="backPrev" aria-label="Zurück">${icon('chevL')}</button>
+      <span class="ttl">Jahresrückblick ${year}</span><span class="ib"></span>
+    </header>`;
+  if (!readIn(year)) return head + `<p class="p">Für ${year} sind noch keine gelesenen Bücher mit Enddatum eingetragen.</p>`;
+  const n = R.cards ? R.cards.length : 1;
+  return head + `<div class="rv-dots">${Array.from({ length: n }, (_, i) => `<i${i === R.idx ? ' class="on"' : ''}></i>`).join('')}</div>
+    <div class="rv" id="rv">${R.cards ? R.cards.map((c, i) =>
+      `<div class="rv-card" style="background:${c.color}">${R.urls[i] ? `<img src="${R.urls[i]}" alt="Karte ${i + 1}">` : ''}</div>`).join('')
+      : '<div class="rv-card"></div>'}</div>
+    <div class="rv-act"><button class="btn" data-act="rvSave">Sichern</button><button class="btn" data-act="rvSaveAll">Alle sichern</button></div>`;
+};
+AFTER.review = () => {
+  const R = S.review, el = document.getElementById('rv');
+  if (!R || !el) return;
+  const step = () => (el.children[0] ? el.children[0].offsetWidth + 16 : 1);   // Kartenbreite + Abstand
+  if (R.idx) el.scrollLeft = R.idx * step();
+  el.addEventListener('scroll', () => {
+    const i = Math.min(el.children.length - 1, Math.round(el.scrollLeft / step()));
+    if (i === R.idx) return;
+    R.idx = i;
+    document.querySelectorAll('.rv-dots i').forEach((d, k) => d.classList.toggle('on', k === i));
+  }, { passive: true });
+  if (!R.cards && !R.busy) drawReview(R);
+};
+async function drawReview(R) {
+  R.busy = true;
+  await ensureTones();
+  const d = reviewData(S.books, R.year, toneMap());
+  R.cards = reviewCards(d);
+  if (S.route.name === 'review') rerender();
+  for (let i = 0; i < R.cards.length; i++) {
+    const blob = await drawCard(R.cards[i], d, coverSrc).catch(() => null);
+    if (S.review !== R) return;
+    R.blobs[i] = blob;
+    R.urls[i] = blob ? URL.createObjectURL(blob) : '';
+    const card = document.querySelectorAll('.rv-card')[i];
+    if (card && blob) card.innerHTML = `<img src="${R.urls[i]}" alt="Karte ${i + 1}">`;
+  }
+  R.busy = false;
+}
+const rvFile = (R, i) => new File([R.blobs[i]], `Lesejahr ${R.year} – ${String(i + 1).padStart(2, '0')}.png`, { type: 'image/png' });
+
 async function shareFile(f) {
   if (navigator.canShare && navigator.canShare({ files: [f] })) {
     try { await navigator.share({ files: [f] }); return true; } catch { return false; }
@@ -1280,6 +1339,19 @@ async function commitNote() {
 }
 
 const ACT = {
+  rvSave: async () => {
+    const R = S.review;
+    if (!R || !R.blobs[R.idx]) return;
+    await shareFile(rvFile(R, R.idx));
+  },
+  rvSaveAll: async () => {
+    const R = S.review;
+    if (!R || !R.cards || R.busy) return;
+    const files = R.cards.map((_, i) => R.blobs[i] && rvFile(R, i)).filter(Boolean);
+    if (navigator.canShare && navigator.canShare({ files })) {
+      try { await navigator.share({ files }); } catch { /* abgebrochen */ }
+    } else for (const f of files) await shareFile(f);
+  },
   go: el => go(el.dataset.to),
   back: el => back(el.dataset.to || ''),
   backPrev: () => backPrev(),
@@ -1796,6 +1868,12 @@ async function load() {
   }
   if (location.hash.replace(/^#\/?/, '') === 'neu') location.replace('#/');
   render();
+  // Jahresrückblick: ab dem 31. Dezember beim ersten Öffnen von selbst (einmal pro Jahr)
+  const ry = reviewYear(todayISO());
+  if (ry && readIn(ry) && S.route.name === 'lib' && (await db.getMeta('reviewSeen')) !== ry) {
+    await db.putMeta('reviewSeen', ry);
+    go('rueckblick');
+  }
   const local = location.protocol === 'file:' || ['localhost', '127.0.0.1'].includes(location.hostname);
   if ('serviceWorker' in navigator && !local) navigator.serviceWorker.register('sw.js').catch(() => {});
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});

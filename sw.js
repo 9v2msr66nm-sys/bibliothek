@@ -2,12 +2,12 @@
 // Bilder (z. B. Cover auf den Seiten der Autorinnen) und nachgeladene Bibliotheken werden nach dem ersten Laden
 // aufbewahrt: Das spart mobile Daten und Akku.
 // Die Version nur erhöhen, wenn Dateien dazukommen oder wegfallen.
-const V = 'bib-v10';
+const V = 'bib-v11';
 const EXT = 'bib-ext';   // Bilder und nachgeladene Bibliotheken (Barcode-Scanner, PDF)
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'js/main.js', 'js/db.js', 'js/util.js', 'js/icons.js', 'js/lookup.js', 'js/book.js',
-  'js/import.js', 'js/backup.js', 'js/scan.js', 'js/filter.js', 'js/pdf.js', 'js/views.js', 'js/tone.js',
+  'js/import.js', 'js/backup.js', 'js/scan.js', 'js/filter.js', 'js/pdf.js', 'js/views.js', 'js/tone.js', 'js/review.js',
   'icons/regal-180.png', 'icons/regal-192.png', 'icons/regal-512.png', 'icons/regal.svg'
 ];
 
