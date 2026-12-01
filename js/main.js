@@ -1089,9 +1089,8 @@ function openScanner() {
   const ov = document.createElement('div');
   ov.className = 'scan';
   ov.innerHTML = `<div class="top"><button class="txtbtn" data-act="scanClose">Abbrechen</button><span class="ttl">ISBN scannen</span><span class="ib"></span></div>
-    <div class="vid"><video playsinline muted autoplay></video><div class="frame"></div><div class="msg" id="scanMsg">Barcode auf der Rückseite in den Rahmen halten</div></div>
+    <div class="vid"><video playsinline muted autoplay></video><div class="frame"></div><div class="msg" id="scanMsg"></div></div>
     <form id="isbnForm"><input id="isbnIn" inputmode="numeric" placeholder="oder ISBN eingeben" autocomplete="off" enterkeyhint="search"><button class="btn" type="submit">Suchen</button></form>
-    <button class="scan-manual" data-act="scanPaste">Aus der Zwischenablage einfügen</button>
     ${S.draftNew ? '<button class="scan-manual" data-act="scanClose">Ohne ISBN von Hand erfassen</button>' : ''}`;
   document.body.appendChild(ov);
   ov.querySelector('form').addEventListener('submit', e => {
@@ -1100,14 +1099,19 @@ function openScanner() {
   });
   const sc = createScanner(ov.querySelector('video'), code => handleISBN(code));
   S.scanner = sc;
-  sc.start().catch(() => scanMsg('Die Kamera ist nicht verfügbar. Gib die ISBN unten ein.'));
+  // Hilfetext nur bei Problemen: Kamera nicht erreichbar oder nach 10 Sekunden noch kein Barcode erkannt
+  sc.start()
+    .then(() => { S.scanHelp = setTimeout(() => scanMsg('Kein Barcode erkannt. Halte den Barcode auf der Rückseite in den Rahmen oder gib die ISBN unten ein.'), 10000); })
+    .catch(() => scanMsg('Die Kamera ist nicht erreichbar. Gib die ISBN unten ein.'));
 }
 function closeScanner() {
+  clearTimeout(S.scanHelp);
   if (S.scanner) { S.scanner.stop(); S.scanner = null; }
   document.querySelector('.scan')?.remove();
 }
 
 async function handleISBN(raw) {
+  clearTimeout(S.scanHelp);   // Barcode oder Eingabe da: kein Hilfetext mehr
   if (/^\s*\{/.test(raw || '')) return handlePaste(raw);   // Ergebnis des Kurzbefehls
   const isbn = normISBN(raw);
   if (!validISBN(isbn)) {
@@ -1168,7 +1172,7 @@ const PASTE_KEYS = {
 };
 async function handlePaste(text) {
   text = (text || '').trim();
-  if (!text) { scanMsg('Die Zwischenablage ist leer.'); return; }
+  if (!text) { scanMsg('Kein Text gefunden.'); return; }
   let obj = null;
   try { const j = JSON.parse(text); if (j && typeof j === 'object' && !Array.isArray(j)) obj = j; } catch {}
   const d = S.draft;
@@ -1413,12 +1417,6 @@ const ACT = {
   unfill: el => { unfill(el.dataset.k); rerender(); },
   unfillAll: () => { for (const k of Object.keys(S.filled)) unfill(k); rerender(); },
   scanClose: () => closeScanner(),
-  scanPaste: async () => {
-    let text = '';
-    try { text = await navigator.clipboard.readText(); }
-    catch { scanMsg('Kein Zugriff auf die Zwischenablage. Füge den Text unten ins Feld ein.'); return; }
-    handlePaste(text);
-  },
   coverPick: () => { S.sheet = { kind: 'cover' }; drawSheet(); },
   addSugg: async el => {
     const t = el.dataset.v;   // kommt erst beim Sichern in die Themenliste

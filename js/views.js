@@ -40,7 +40,7 @@ export function helpHTML() {
       <p>Die Suche findet Titel, Namen, Verlag, Genre, Themen und Tags. Aktive Filter erscheinen als Blasen, mit × entfernst du sie wieder. Die Zahl am Filter-Symbol zeigt, wie viele aktiv sind.</p>`)}
     ${sec('Ein Buch hinzufügen', `<p>Tippe auf ${icon('plus', 'xs')}. Die Kamera öffnet sich. Halte den Barcode auf der Rückseite in den Rahmen, oder tippe die ISBN ein.</p>
       <p>Die App sucht Angaben und Cover bei Bibliotheken und Buchdiensten (DNB, swisscovery, Wikidata, Google Books, Open Library). Was sie gefunden hat, ist salbeigrün markiert, mit der Quelle daneben. Ein Tipp auf die Quelle öffnet sie im Browser, mit × verwirfst du eine Angabe.</p>
-      <p>Hast du auf einer Webseite (z. B. einer Buchhandlung oder eines Verlags) einen Text mit ISBN kopiert, tippe im Scanner auf «Aus der Zwischenablage einfügen». Die App findet die ISBN darin.</p>
+      <p>Hast du auf einer Webseite (z. B. einer Buchhandlung oder eines Verlags) einen Text mit ISBN kopiert, füge ihn im Scanner ins Feld «oder ISBN eingeben» ein und tippe auf «Suchen». Die App findet die ISBN darin.</p>
       <p>Keine ISBN, z. B. bei selbst verlegten Büchern? Tippe im Scanner unten auf «Ohne ISBN von Hand erfassen» und fülle die Felder selbst aus.</p>
       <p>Kein Cover gefunden? Tippe auf das Kamera-Symbol auf dem Cover. Du kannst es fotografieren oder ein Bild aus Fotos oder Dateien wählen, z. B. ein Cover, das du im Internet gefunden und gespeichert hast. Die App sieht dabei nur das eine Bild, das du auswählst.</p>`)}
     ${sec('Ein Buch ansehen', `<p>Ein Tipp auf ein Buch öffnet die Kurzansicht. Scrollst du dort nach unten, kommst du zu den Zitaten und Gedanken.</p>
