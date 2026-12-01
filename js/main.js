@@ -725,7 +725,7 @@ VIEWS.author = r => {
     const d = x.desc;
     const desc = !x.open ? '' : `<div class="adesc">${!d || d.loading ? '<p class="small">Suche Kurzbeschreibung …</p>'
       : d.frame ? `<iframe class="blurb" src="${esc(d.frame)}" title="Kurzbeschreibung" referrerpolicy="no-referrer" sandbox></iframe><p class="small hint">Quelle: <a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${esc(d.src)}</a></p>`
-      : d.text ? `<p>${esc(d.text)}</p><p class="small hint">Quelle: ${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${esc(d.src)}</a>` : esc(d.src)}</p>`
+      : d.text ? `${d.text.split('\n\n').map(p => `<p class="dtxt">${esc(p)}</p>`).join('')}<p class="small hint">Quelle: ${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${esc(d.src)}</a>` : esc(d.src)}</p>`
       : '<p class="small">Keine Kurzbeschreibung gefunden.</p>'}</div>`;
     return `<div class="arow"><button class="arow-main" data-act="authDesc" data-i="${i}" aria-expanded="${!!x.open}">${row(coverHTML(pseudo, added ? coverSrc(added) : quickCoverUrl(x.isbn)), x.title, x.year)}</button>
       <button class="ib" data-act="addWish" data-i="${i}" aria-label="${esc(x.title)} auf die Wunschliste">${icon('plus', 'sm')}</button></div>${desc}`;

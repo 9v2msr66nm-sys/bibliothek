@@ -4,6 +4,10 @@ import { lastName } from './book.js';
 // Cover: Amazon-Bildadresse, Open Library, Google Books.
 const TIMEOUT = 9000;
 
+// Eigener Zwischendienst bei Cloudflare (siehe cloudflare-worker.js): holt den Verlagstext der DNB als Text,
+// damit die App ihn in ihrer eigenen Schrift zeigen kann. Leer = Verlagstext als eingebettetes DNB-Fenster.
+const RELAY = '';
+
 async function fetchT(url, opts = {}) {
   const c = new AbortController();
   const t = setTimeout(() => c.abort(), TIMEOUT);
@@ -212,7 +216,19 @@ export async function booksByAuthor(name) {
 export async function bookDescription(isbn, title = '', author = '', blurb = '') {
   const clean = s => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   if (!blurb && isbn) blurb = ((await fromDNB(isbn).catch(() => null)) || {}).blurb || '';
-  if (blurb) return { frame: blurb, src: 'Deutsche Nationalbibliothek (Verlagstext)', url: blurb };
+  if (blurb) {
+    const src = 'Deutsche Nationalbibliothek (Verlagstext)';
+    const idn = (/\/idn\/([0-9X]+)\//i.exec(blurb) || [])[1];
+    const html = RELAY && idn ? await getText(`${RELAY}/blurb/${idn}`) : null;
+    if (html) {
+      // Text aus der DNB-Seite lesen (ohne Ausführen): <br> wird zum Zeilenumbruch, leere Zeile = neuer Absatz
+      const doc = new DOMParser().parseFromString(html.replace(/<br\s*\/?>/gi, '\n'), 'text/html');
+      const text = (doc.body ? doc.body.textContent : '').normalize('NFC')
+        .split(/\n\s*\n/).map(p => p.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n\n');
+      if (text && !/Kein Inhaltstext verfügbar/i.test(text)) return { text, src, url: blurb };
+    }
+    if (!html) return { frame: blurb, src, url: blurb };   // ohne Zwischendienst: DNB-Fenster
+  }
   if (isbn) {
     const l = await getJSON(`https://lobid.org/resources/search?q=isbn:${isbn}&format=json`);
     const m = l && (l.member || []).find(x => x.abstract && x.abstract.length);
