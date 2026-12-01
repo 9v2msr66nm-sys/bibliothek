@@ -6,7 +6,7 @@ const TIMEOUT = 9000;
 
 // Eigener Zwischendienst bei Cloudflare (siehe cloudflare-worker.js): holt den Verlagstext der DNB als Text,
 // damit die App ihn in ihrer eigenen Schrift zeigen kann. Leer = Verlagstext als eingebettetes DNB-Fenster.
-const RELAY = '';
+const RELAY = 'https://bibliothek-text.pkz8kf875j.workers.dev';
 
 async function fetchT(url, opts = {}) {
   const c = new AbortController();
