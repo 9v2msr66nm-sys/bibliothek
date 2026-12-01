@@ -4,6 +4,7 @@ import { MONTHS, PASTELS, pastel } from './util.js';
 import { splitAuthors } from './book.js';
 
 const W = 1080, H = 1920, P = 100;
+const BASE = H - 160;   // Grundlinie der untersten Zeile (wie «Dein Lesejahr»)
 const FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 const num = n => new Intl.NumberFormat('de-CH', { maximumFractionDigits: 0 }).format(n);
 
@@ -183,11 +184,17 @@ export async function drawCard(card, d, coverOf) {
     const ox = ax + (aw - gw) / 2, oy = ay + (ah - gh) / 2;
     for (let i = 0; i < n; i++) await cover(list[i], ox + (i % cols) * (w + g), oy + Math.floor(i / cols) * (h + g), w, h);
   };
-  // Mehrere grosse Zahlen untereinander, vertikal zentriert: [[Zahl, Beschriftung, Grösse], …]
+  // Mehrere grosse Zahlen (oder Namen) untereinander: [[Zahl, Beschriftung, Grösse], …].
+  // Unten ausgerichtet: Die letzte Beschriftung steht auf der Höhe von «Dein Lesejahr» (Titelkarte).
   const stack = (items, title) => {
     const gap = 90;
+    items = items.map(([n, l, size]) => {
+      font(size);
+      const w = x.measureText(String(n)).width;
+      return [n, l, w > W - 2 * P ? Math.floor(size * (W - 2 * P) / w) : size];   // lange Namen verkleinern
+    });
     const hgt = items.reduce((s, [, , size]) => s + size * 0.78 + 56, 0) + (items.length - 1) * gap + (title ? 120 : 0);
-    let y = (H - hgt) / 2;
+    let y = BASE - hgt;
     if (title) { label(title, P, y + 32); y += 120; }
     for (const [n, l, size] of items) {
       y += size * 0.78;
@@ -199,8 +206,8 @@ export async function drawCard(card, d, coverOf) {
 
   switch (card.kind) {
     case 'title':
-      text(String(d.year), P - 16, H - 250, 330);
-      label('Dein Lesejahr', P, H - 160, 40);
+      text(String(d.year), P - 16, BASE - 90, 330);
+      label('Dein Lesejahr', P, BASE, 40);
       break;
     case 'numbers':
       stack([
@@ -255,7 +262,7 @@ export async function drawCard(card, d, coverOf) {
       if (d.genres.length) blocks.push(['Genres', d.genres]);
       if (d.themes.length) blocks.push(['Themen', d.themes]);
       const lh = 104, hgt = blocks.reduce((s, [, l]) => s + 90 + l.length * lh, 0) + (blocks.length - 1) * 110;
-      let y = (H - hgt) / 2;
+      let y = BASE - hgt;
       for (const [l, list] of blocks) {
         label(l, P, y + 32); y += 90;
         for (const [name, n] of list) {
@@ -274,12 +281,8 @@ export async function drawCard(card, d, coverOf) {
     case 'authors': {
       const items = [[num(d.authors), d.authors === 1 ? 'Autor:in' : 'Autor:innen', 260]];
       if (d.newAuthors) items.push([num(d.newAuthors), 'neu entdeckt', 170]);
+      if (d.mostAuthor) items.push([d.mostAuthor[0], `am meisten gelesen · ${d.mostAuthor[1]} Bücher`, 100]);
       stack(items);
-      if (d.mostAuthor) {
-        label('Am meisten gelesen', P, H - 330, 28);
-        text(lines(d.mostAuthor[0], 64, W - 2 * P, 1)[0], P, H - 250, 64);
-        text(`${d.mostAuthor[1]} Bücher`, P, H - 185, 40, false);
-      }
       break;
     }
     case 'notes':
