@@ -7,6 +7,8 @@ const TIMEOUT = 9000;
 // Eigener Zwischendienst bei Cloudflare (siehe cloudflare-worker.js): holt den Verlagstext der DNB als Text,
 // damit die App ihn in ihrer eigenen Schrift zeigen kann. Leer = Verlagstext als eingebettetes DNB-Fenster.
 const RELAY = 'https://bibliothek-text.pkz8kf875j.workers.dev';
+// Google Books über den Zwischendienst (dort liegt der Schlüssel geheim); ohne Zwischendienst ohne Schlüssel
+const googleURL = isbn => (RELAY ? `${RELAY}/google/${isbn}` : `https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`);
 
 async function fetchT(url, opts = {}) {
   const c = new AbortController();
@@ -242,7 +244,7 @@ export async function bookDescription(isbn, title = '', author = '', blurb = '')
     }
   }
   if (isbn) {
-    const g = await getJSON(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`);
+    const g = await getJSON(googleURL(isbn));
     const v = g && g.items && g.items[0] && g.items[0].volumeInfo;
     if (v && v.description) return { text: clean(v.description), src: 'Google Books', url: v.infoLink || '' };
     const o = await getJSON(`https://openlibrary.org/isbn/${isbn}.json`);
@@ -297,7 +299,7 @@ async function fromWikidata(title, author, origTitle, origLang) {
 
 // 4. Google Books
 async function fromGoogle(isbn) {
-  const j = await getJSON(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`);
+  const j = await getJSON(googleURL(isbn));
   const v = j && j.items && j.items[0] && j.items[0].volumeInfo;
   if (!v) return null;
   const img = v.imageLinks && (v.imageLinks.thumbnail || v.imageLinks.smallThumbnail);

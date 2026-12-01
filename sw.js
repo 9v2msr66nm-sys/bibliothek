@@ -2,7 +2,7 @@
 // Bilder (z. B. Cover auf den Seiten der Autorinnen) und nachgeladene Bibliotheken werden nach dem ersten Laden
 // aufbewahrt: Das spart mobile Daten und Akku.
 // Die Version nur erhöhen, wenn Dateien dazukommen oder wegfallen.
-const V = 'bib-v8';
+const V = 'bib-v9';
 const EXT = 'bib-ext';   // Bilder und nachgeladene Bibliotheken (Barcode-Scanner, PDF)
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
